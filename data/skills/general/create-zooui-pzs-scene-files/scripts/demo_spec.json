@@ -1,0 +1,82 @@
+{
+  "scene": {
+    "zoom": 0.0,
+    "origin": [0.0, 0.0],
+    "home": true
+  },
+  "canvas": {
+    "width": 1280,
+    "height": 720,
+    "margin": 80
+  },
+  "defaults": {
+    "color": "ffffff",
+    "size_pt": 24.0,
+    "line_height_factor": 1.85,
+    "char_width_factor": 0.65,
+    "spacing_px": 16,
+    "wrap_px": 1088
+  },
+  "objects": [
+    {
+      "text": "ZooUI Text Board",
+      "x": 80,
+      "y": 60,
+      "size_pt": 56,
+      "color": "ffffff"
+    },
+    {
+      "text": "A generated text-only scene",
+      "x": 80,
+      "y": 180,
+      "size_pt": 24,
+      "color": "9fd67a"
+    },
+    {
+      "text": "This file was produced by make_pzs.py. It uses only StringMediaObject records, so it needs no external images or PDFs.",
+      "x": 80,
+      "y": 250,
+      "size_pt": 20,
+      "color": "d0d0d0",
+      "wrap_px": 900
+    },
+    {
+      "type": "column",
+      "x": 80,
+      "y": 400,
+      "spacing_px": 16,
+      "items": [
+        {
+          "text": "Screen coordinates",
+          "size_pt": 28,
+          "color": "ffd166"
+        },
+        {
+          "text": "x and y are pixels from the top-left of the saved camera. With scene.zoom=0 and origin=[0,0], they are also the raw PZS positions.",
+          "size_pt": 20,
+          "color": "d0d0d0",
+          "wrap_px": 540
+        }
+      ]
+    },
+    {
+      "type": "column",
+      "x": 660,
+      "y": 400,
+      "spacing_px": 16,
+      "items": [
+        {
+          "text": "Text sizing",
+          "size_pt": 28,
+          "color": "ffd166"
+        },
+        {
+          "text": "The helper turns target point sizes into object zoom levels. ZooUI hides strings wider than about 1280 px or shorter than about 10 pt.",
+          "size_pt": 20,
+          "color": "d0d0d0",
+          "wrap_px": 540
+        }
+      ]
+    }
+  ]
+}
