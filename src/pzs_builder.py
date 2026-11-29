@@ -12,14 +12,17 @@ object zoom levels:
     screen_y = origin_y + pos_y * 2**scene_zoom
     font_pt  = 24 * 2**(scene_zoom + object_zoom)
 
-Only ``StringMediaObject`` records are emitted.  The module is pure stdlib and
-does not import any other Odysseus modules.
+The builder emits ``StringMediaObject`` and ``SVGMediaObject`` records; the
+``@shapes`` Markdown block expands each primitive into its own embedded SVG
+object. The module is pure stdlib and does not import any other Odysseus modules.
 """
 
 from __future__ import annotations
 
 import math
 import re
+import shlex
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote, unquote
@@ -33,6 +36,10 @@ DEFAULT_LINE_HEIGHT_FACTOR = 1.95
 DEFAULT_SPACING_PX = 20.0
 OVERLAP_LINE_FACTOR = 1.95
 OVERLAP_CHAR_FACTOR = 0.68
+DEFAULT_SHAPE_COLOR = "94a3b8"
+DEFAULT_SHAPE_THICKNESS = 4.0
+MAX_SHAPE_SIZE = 4096.0
+MIN_LINE_CANVAS = 40.0
 
 # Compact-outline style palette. `styles` in the spec can override any entry.
 COMPACT_STYLES: Dict[str, Dict[str, Any]] = {
@@ -111,6 +118,317 @@ def _normalize_text(raw: Any, where: str) -> str:
     if not isinstance(raw, str):
         raise SpecError(f"{where}: expected a string")
     return raw.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _local_tag(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def _svg_length(value: Any) -> Optional[float]:
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if text.endswith("px"):
+        text = text[:-2].strip()
+    if not text or text.endswith("%"):
+        return None
+    try:
+        number = float(text)
+    except ValueError:
+        return None
+    if not math.isfinite(number) or number <= 0:
+        return None
+    return number
+
+
+def _svg_shape_kind(root: ET.Element) -> str:
+    counts = {"rect": 0, "circle": 0, "ellipse": 0, "line": 0, "polygon": 0}
+    polygons: List[ET.Element] = []
+    for element in root.iter():
+        tag = _local_tag(element.tag)
+        if tag in counts:
+            counts[tag] += 1
+        if tag == "polygon":
+            polygons.append(element)
+    if counts["rect"] == 1 and sum(counts.values()) == 1:
+        return "rect"
+    if counts["circle"] == 1 and sum(counts.values()) == 1:
+        return "circle"
+    if counts["ellipse"] == 1 and sum(counts.values()) == 1:
+        return "ellipse"
+    if counts["line"] == 0 and len(polygons) == 1:
+        points = (polygons[0].get("points") or "").split()
+        if len(points) == 3:
+            return "triangle"
+    if counts["line"] == 1 and counts["polygon"] == 1:
+        return "arrow"
+    if counts["line"] == 1 and counts["polygon"] == 0:
+        return "stick"
+    return "svg"
+
+
+def svg_root_info(svg: str) -> Tuple[float, float, str]:
+    """Return ``(width, height, shape_kind)`` for a standalone SVG string."""
+    try:
+        root = ET.fromstring(svg)
+    except ET.ParseError as exc:
+        raise SpecError(f"SVG does not parse: {exc}") from exc
+    if _local_tag(root.tag) != "svg":
+        raise SpecError("SVG root element must be <svg>")
+
+    width = _svg_length(root.get("width"))
+    height = _svg_length(root.get("height"))
+    viewbox = root.get("viewBox") or root.get("viewbox")
+    if viewbox:
+        parts = [part for part in re.split(r"[,;\s]+", viewbox.strip()) if part]
+        if len(parts) == 4:
+            try:
+                view_w = float(parts[2])
+                view_h = float(parts[3])
+            except ValueError:
+                view_w = view_h = 0.0
+            if view_w > 0 and view_h > 0:
+                if width is None:
+                    width = view_w
+                if height is None:
+                    height = view_h
+    if width is None or height is None:
+        raise SpecError("SVG root needs positive width/height or a viewBox")
+    return width, height, _svg_shape_kind(root)
+
+
+def embedded_svg_media_id(svg: str) -> str:
+    """Encode an SVG exactly like ZooUI's ``Scene.save`` does."""
+    return f"embedded:{quote(svg)}".replace("%3A", ":")
+
+
+def _shape_style(
+    attrs: Dict[str, Any], default_color: str, default_thickness: float
+) -> Tuple[str, float]:
+    color = _normalize_color(attrs.get("color", default_color), "shape.color")
+    thickness = _as_float(attrs.get("thickness", default_thickness), "shape.thickness")
+    if thickness <= 0:
+        raise SpecError("shape.thickness must be > 0")
+    return color, thickness
+
+
+def _shape_positive(value: Any, where: str) -> float:
+    number = _as_float(value, where)
+    if number <= 0:
+        raise SpecError(f"{where}: must be > 0")
+    if number > MAX_SHAPE_SIZE:
+        raise SpecError(f"{where}: must be <= {MAX_SHAPE_SIZE:g}")
+    return number
+
+
+def _svg_document(body: str, width: float, height: float) -> str:
+    if width <= 0 or height <= 0:
+        raise SpecError("shape: computed SVG size must be > 0")
+    if width > MAX_SHAPE_SIZE or height > MAX_SHAPE_SIZE:
+        raise SpecError(f"shape: computed SVG size exceeds {MAX_SHAPE_SIZE:g}px")
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{fmt(width)}" '
+        f'height="{fmt(height)}" viewBox="0 0 {fmt(width)} {fmt(height)}">'
+        f"{body}</svg>"
+    )
+
+
+def _shape_rect(
+    attrs: Dict[str, Any], default_color: str, default_thickness: float
+) -> Tuple[str, float, float, str]:
+    color, thickness = _shape_style(attrs, default_color, default_thickness)
+    width = _shape_positive(attrs.get("w"), "rect.w")
+    height = _shape_positive(attrs.get("h"), "rect.h")
+    pad = max(2.0, thickness / 2.0 + 1.0)
+    rx = _as_float(attrs.get("rx", 0.0), "rect.rx")
+    if rx < 0:
+        raise SpecError("rect.rx must be >= 0")
+    rounded = f' rx="{fmt(rx)}"' if rx > 0 else ""
+    body = (
+        f'<rect x="{fmt(pad)}" y="{fmt(pad)}" width="{fmt(width)}" '
+        f'height="{fmt(height)}"{rounded} fill="none" stroke="#{color}" '
+        f'stroke-width="{fmt(thickness)}"/>'
+    )
+    return (
+        _svg_document(body, width + 2 * pad, height + 2 * pad),
+        width + 2 * pad,
+        height + 2 * pad,
+        "rect",
+    )
+
+
+def _shape_circle(
+    attrs: Dict[str, Any], default_color: str, default_thickness: float
+) -> Tuple[str, float, float, str]:
+    color, thickness = _shape_style(attrs, default_color, default_thickness)
+    if "size" in attrs:
+        width = height = _shape_positive(attrs["size"], "circle.size")
+    else:
+        width = _shape_positive(attrs.get("w"), "circle.w")
+        height = _shape_positive(attrs.get("h"), "circle.h")
+    pad = max(2.0, thickness / 2.0 + 1.0)
+    root_w = width + 2 * pad
+    root_h = height + 2 * pad
+    cx = root_w / 2.0
+    cy = root_h / 2.0
+    if abs(width - height) < 0.01:
+        body = (
+            f'<circle cx="{fmt(cx)}" cy="{fmt(cy)}" r="{fmt(width / 2.0)}" '
+            f'fill="none" stroke="#{color}" stroke-width="{fmt(thickness)}"/>'
+        )
+        kind = "circle"
+    else:
+        body = (
+            f'<ellipse cx="{fmt(cx)}" cy="{fmt(cy)}" rx="{fmt(width / 2.0)}" '
+            f'ry="{fmt(height / 2.0)}" fill="none" stroke="#{color}" '
+            f'stroke-width="{fmt(thickness)}"/>'
+        )
+        kind = "ellipse"
+    return _svg_document(body, root_w, root_h), root_w, root_h, kind
+
+
+def _shape_triangle(
+    attrs: Dict[str, Any], default_color: str, default_thickness: float
+) -> Tuple[str, float, float, str]:
+    color, thickness = _shape_style(attrs, default_color, default_thickness)
+    direction = str(attrs.get("direction", "up")).lower()
+    if direction not in ("up", "down"):
+        raise SpecError("triangle direction must be up or down")
+    if "size" in attrs:
+        width = height = _shape_positive(attrs["size"], "triangle.size")
+    else:
+        width = _shape_positive(attrs.get("w"), "triangle.w")
+        height = _shape_positive(attrs.get("h"), "triangle.h")
+    pad = max(2.0, thickness / 2.0 + 1.0)
+    if direction == "up":
+        points = (
+            (width / 2.0, pad),
+            (width - pad, height - pad),
+            (pad, height - pad),
+        )
+    else:
+        points = (
+            (width / 2.0, height - pad),
+            (width - pad, pad),
+            (pad, pad),
+        )
+    point_text = " ".join(f"{fmt(x)},{fmt(y)}" for x, y in points)
+    body = (
+        f'<polygon points="{point_text}" fill="none" stroke="#{color}" '
+        f'stroke-width="{fmt(thickness)}"/>'
+    )
+    return _svg_document(body, width, height), width, height, "triangle"
+
+
+def _shape_line(
+    attrs: Dict[str, Any], default_color: str, default_thickness: float, arrow: bool
+) -> Tuple[str, float, float, str]:
+    color, thickness = _shape_style(attrs, default_color, default_thickness)
+    direction = str(attrs.get("direction", "right")).lower()
+    vectors = {
+        "right": (1.0, 0.0),
+        "left": (-1.0, 0.0),
+        "down": (0.0, 1.0),
+        "up": (0.0, -1.0),
+        "downright": (1.0, 1.0),
+        "downleft": (-1.0, 1.0),
+        "upright": (1.0, -1.0),
+        "upleft": (-1.0, -1.0),
+        "horizontal": (1.0, 0.0),
+        "vertical": (0.0, 1.0),
+        "diagonal": (1.0, 1.0),
+    }
+    if direction not in vectors:
+        raise SpecError(f"unsupported direction {direction!r}")
+    length = _shape_positive(attrs.get("length"), "shape.length")
+    vector_x, vector_y = vectors[direction]
+    if arrow:
+        head = _shape_positive(
+            attrs.get("head", max(8.0, thickness * 2.5)), "arrow.head"
+        )
+        head = min(head, max(2.0, length * 0.9))
+    else:
+        head = 0.0
+
+    end_x = vector_x * length
+    end_y = vector_y * length
+    norm = math.hypot(vector_x, vector_y)
+    unit_x, unit_y = vector_x / norm, vector_y / norm
+    perp_x, perp_y = -unit_y, unit_x
+    if arrow:
+        line_end_x = end_x - unit_x * head
+        line_end_y = end_y - unit_y * head
+        base_x, base_y = line_end_x, line_end_y
+        head_half = head * 0.45
+        points = [
+            (0.0, 0.0),
+            (line_end_x, line_end_y),
+            (base_x + perp_x * head_half, base_y + perp_y * head_half),
+            (base_x - perp_x * head_half, base_y - perp_y * head_half),
+            (end_x, end_y),
+        ]
+    else:
+        line_end_x, line_end_y = end_x, end_y
+        points = [(0.0, 0.0), (line_end_x, line_end_y)]
+
+    min_x = min(x for x, _ in points)
+    max_x = max(x for x, _ in points)
+    min_y = min(y for _, y in points)
+    max_y = max(y for _, y in points)
+    pad = max(2.0, thickness / 2.0 + 1.0)
+    shift_x = pad - min_x
+    shift_y = pad - min_y
+    root_w = max_x - min_x + 2 * pad
+    root_h = max_y - min_y + 2 * pad
+    extra_x = max(0.0, (MIN_LINE_CANVAS - root_w) / 2.0)
+    extra_y = max(0.0, (MIN_LINE_CANVAS - root_h) / 2.0)
+    shift_x += extra_x
+    shift_y += extra_y
+    root_w += 2 * extra_x
+    root_h += 2 * extra_y
+
+    line = (
+        f'<line x1="{fmt(shift_x)}" y1="{fmt(shift_y)}" '
+        f'x2="{fmt(line_end_x + shift_x)}" y2="{fmt(line_end_y + shift_y)}" '
+        f'stroke="#{color}" stroke-width="{fmt(thickness)}" stroke-linecap="round"/>'
+    )
+    body = line
+    if arrow:
+        tip = (end_x + shift_x, end_y + shift_y)
+        base = (line_end_x + shift_x, line_end_y + shift_y)
+        head_points = (
+            tip,
+            (base[0] + perp_x * head_half, base[1] + perp_y * head_half),
+            (base[0] - perp_x * head_half, base[1] - perp_y * head_half),
+        )
+        point_text = " ".join(f"{fmt(x)},{fmt(y)}" for x, y in head_points)
+        body += f'<polygon points="{point_text}" fill="#{color}"/>'
+        kind = "arrow"
+    else:
+        kind = "stick"
+    return _svg_document(body, root_w, root_h), root_w, root_h, kind
+
+
+def _shape_svg(
+    command: str,
+    attrs: Dict[str, Any],
+    default_color: str,
+    default_thickness: float,
+) -> Tuple[str, float, float, str]:
+    if command in ("rect", "square"):
+        if command == "square":
+            size = _shape_positive(attrs.get("size"), "square.size")
+            attrs = {**attrs, "w": attrs.get("w", size), "h": attrs.get("h", size)}
+        return _shape_rect(attrs, default_color, default_thickness)
+    if command in ("circle", "ellipse"):
+        return _shape_circle(attrs, default_color, default_thickness)
+    if command == "triangle":
+        return _shape_triangle(attrs, default_color, default_thickness)
+    if command == "arrow":
+        return _shape_line(attrs, default_color, default_thickness, True)
+    if command == "stick":
+        return _shape_line(attrs, default_color, default_thickness, False)
+    raise SpecError(f"unknown shape {command!r}")
 
 
 def screen_to_pos(
@@ -294,8 +612,12 @@ def _walk(obj: Any, ctx: Context, path: str) -> Tuple[List[str], float]:
     kind = obj.get("type", "text")
     if kind == "column":
         return _walk_column(obj, ctx, path)
+    if kind == "group":
+        return _walk_group(obj, ctx, path)
+    if kind == "svg":
+        return _emit_svg(obj, ctx, path)
     if kind != "text":
-        raise SpecError(f"{path}: unsupported type {kind!r}; this helper is text-only")
+        raise SpecError(f"{path}: unsupported type {kind!r}")
 
     return _emit_text(obj, ctx, path)
 
@@ -342,6 +664,127 @@ def _walk_column(
         y += advance + spacing
 
     return lines, total
+
+
+def _walk_group(
+    obj: Dict[str, Any], ctx: Context, path: str
+) -> Tuple[List[str], float]:
+    x = _as_float(obj.get("x", 0.0), f"{path}.x")
+    y = _as_float(obj.get("y", 0.0), f"{path}.y")
+    items = obj.get("items")
+    if not isinstance(items, list) or not items:
+        raise SpecError(f"{path}.items: expected a non-empty list")
+
+    lines: List[str] = []
+    max_bottom = y
+    for index, item in enumerate(items):
+        if not isinstance(item, dict):
+            raise SpecError(f"{path}.items[{index}]: expected an object")
+        child = dict(item)
+        if "center_x" in child:
+            child["center_x"] = x + _as_float(
+                child["center_x"], f"{path}.items[{index}].center_x"
+            )
+        elif "right_x" in child:
+            child["right_x"] = x + _as_float(
+                child["right_x"], f"{path}.items[{index}].right_x"
+            )
+        else:
+            child["x"] = x + _as_float(child.get("x", 0.0), f"{path}.items[{index}].x")
+        child["y"] = y + _as_float(child.get("y", 0.0), f"{path}.items[{index}].y")
+        child.setdefault("check_overlap", obj.get("check_overlap", True))
+
+        child_lines, height = _walk(child, ctx, f"{path}.items[{index}]")
+        lines.extend(child_lines)
+        max_bottom = max(max_bottom, child["y"] + height)
+
+    computed = max_bottom - y
+    explicit = obj.get("height")
+    if explicit is not None:
+        declared = _as_float(explicit, f"{path}.height")
+        if declared < 0:
+            raise SpecError(f"{path}.height: must be >= 0")
+        if computed > declared + 0.5:
+            ctx.warnings.append(
+                f"{path}: content extends {computed - declared:.0f}px below the "
+                f"declared height {declared:g}px"
+            )
+        return lines, declared
+    return lines, computed
+
+
+def _emit_svg(obj: Dict[str, Any], ctx: Context, path: str) -> Tuple[List[str], float]:
+    svg = _normalize_text(obj.get("svg"), f"{path}.svg")
+    if not svg.strip():
+        raise SpecError(f"{path}.svg: must not be empty")
+    try:
+        intrinsic_w, intrinsic_h, shape_kind = svg_root_info(svg)
+    except SpecError as exc:
+        raise SpecError(f"{path}.svg: {exc}") from exc
+
+    scale = _as_float(obj.get("scale", 1.0), f"{path}.scale")
+    if scale <= 0:
+        raise SpecError(f"{path}.scale: must be > 0")
+    screen_w = intrinsic_w * scale
+    screen_h = intrinsic_h * scale
+    obj_zoom = math.log2(scale) - ctx.scene_zoom
+
+    if "pos" in obj:
+        px, py = _as_pair(obj["pos"], f"{path}.pos")
+        screen_x, screen_y = pos_to_screen(px, py, ctx.scene_zoom, ctx.origin)
+    else:
+        x = _as_float(obj.get("x", 0.0), f"{path}.x")
+        y = _as_float(obj.get("y", 0.0), f"{path}.y")
+        px, py = screen_to_pos(x, y, ctx.scene_zoom, ctx.origin)
+        screen_x, screen_y = x, y
+
+    label = str(obj.get("label") or f"SVG {shape_kind}")
+    if obj.get("check_overlap", True):
+        ctx.boxes.append(
+            {
+                "path": path,
+                "text": label,
+                "size_pt": None,
+                "screen": (screen_x, screen_y),
+                "width": screen_w,
+                "height": screen_h,
+            }
+        )
+
+    if obj_zoom < -10.0 or obj_zoom > 12.0:
+        ctx.warnings.append(
+            f"{path}: object_zoom={obj_zoom:.3f} is outside the default "
+            "ZoomManager range (-10..12); ZooUI will clamp it"
+        )
+    min_view = min(ctx.canvas_w, ctx.canvas_h)
+    max_view = max(ctx.canvas_w, ctx.canvas_h)
+    if min(screen_w, screen_h) <= min_view / 55.0:
+        ctx.warnings.append(
+            f"{path}: SVG box {screen_w:.0f}x{screen_h:.0f}px is too small to "
+            "be visible in ZooUI"
+        )
+    if max(screen_w, screen_h) >= max_view / 0.5:
+        ctx.warnings.append(
+            f"{path}: SVG box {screen_w:.0f}x{screen_h:.0f}px is too large for "
+            "ZooUI to render"
+        )
+    if screen_x + screen_w < 0 or screen_y + screen_h < 0:
+        ctx.warnings.append(
+            f"{path}: SVG box ({screen_x:.0f}, {screen_y:.0f}, "
+            f"{screen_w:.0f}x{screen_h:.0f}) is entirely above/left of the canvas"
+        )
+
+    media_id = embedded_svg_media_id(svg)
+    line = "\t".join(
+        (
+            "SVGMediaObject",
+            media_id,
+            fmt(obj_zoom),
+            fmt(px),
+            fmt(py),
+        )
+    )
+    return [line], screen_h
 
 
 def _emit_text(obj: Dict[str, Any], ctx: Context, path: str) -> Tuple[List[str], float]:
@@ -438,14 +881,15 @@ def _emit_text(obj: Dict[str, Any], ctx: Context, path: str) -> Tuple[List[str],
             "of the canvas; panning may be required"
         )
 
-    ctx.boxes.append(
-        {
-            "path": path,
-            "text": text,
-            "size_pt": size_pt,
-            "screen": (screen_x, screen_y),
-        }
-    )
+    if obj.get("check_overlap", True):
+        ctx.boxes.append(
+            {
+                "path": path,
+                "text": text,
+                "size_pt": size_pt,
+                "screen": (screen_x, screen_y),
+            }
+        )
 
     media_id = f"string:{color}:{quote(text, safe='')}"
     line = "\t".join(
@@ -474,13 +918,13 @@ def _append_overlap_warnings(ctx: Context) -> None:
     line_factor = max(ctx.settings.line_factor, OVERLAP_LINE_FACTOR)
     boxes: List[Tuple[Dict[str, Any], float, float]] = []
     for item in ctx.boxes:
-        boxes.append(
-            (
-                item,
-                estimate_width(item["text"], item["size_pt"], char_factor),
-                estimate_height(item["text"], item["size_pt"], line_factor),
-            )
-        )
+        width = item.get("width")
+        height = item.get("height")
+        if width is None:
+            width = estimate_width(item["text"], item["size_pt"], char_factor)
+        if height is None:
+            height = estimate_height(item["text"], item["size_pt"], line_factor)
+        boxes.append((item, width, height))
 
     warnings: List[str] = []
     for i in range(len(boxes)):
@@ -938,6 +1382,320 @@ def _split_line_attrs(raw_line: str) -> Tuple[str, Dict[str, str]]:
     return line[:open_index].rstrip(), _parse_attrs(line[open_index + 1 : -1])
 
 
+def _collect_shape_tokens(
+    tokens: List[str], positional_names: List[str], lineno: int
+) -> Dict[str, str]:
+    attrs: Dict[str, str] = {}
+    position = 0
+    for token in tokens:
+        if "=" in token:
+            key, value = token.split("=", 1)
+            key = key.strip().lower()
+            value = value.strip()
+            if not key:
+                raise SpecError(f"line {lineno}: empty attribute name")
+            attrs[key] = value
+            continue
+        if position >= len(positional_names):
+            raise SpecError(f"line {lineno}: too many positional values")
+        attrs[positional_names[position]] = token
+        position += 1
+    return attrs
+
+
+def _shape_block_error(lineno: int, exc: SpecError) -> SpecError:
+    return SpecError(f"line {lineno}: {exc}")
+
+
+def _parse_shapes_block(
+    lines: List[str],
+    content_start_line: int,
+    block_attrs: Dict[str, str],
+    default_width: float,
+    styles: Dict[str, Dict[str, Any]],
+    line_factor: float,
+    char_factor: float,
+    block_line: int,
+) -> Tuple[Dict[str, Any], Dict[str, Any], float]:
+    allowed_block = {"x", "y", "width", "height", "color", "thickness"}
+    unknown = set(block_attrs) - allowed_block
+    if unknown:
+        raise SpecError(
+            f"line {block_line}: unknown @shapes attribute(s): "
+            + ", ".join(sorted(unknown))
+        )
+
+    width = _as_float(
+        block_attrs.get("width", default_width), f"line {block_line} @shapes width"
+    )
+    if width <= 0:
+        raise SpecError(f"line {block_line}: @shapes width must be > 0")
+    declared_height = (
+        _as_float(block_attrs["height"], f"line {block_line} @shapes height")
+        if "height" in block_attrs
+        else None
+    )
+    if declared_height is not None and declared_height < 0:
+        raise SpecError(f"line {block_line}: @shapes height must be >= 0")
+    default_color = _normalize_color(
+        block_attrs.get("color", DEFAULT_SHAPE_COLOR),
+        f"line {block_line} @shapes color",
+    )
+    default_thickness = _as_float(
+        block_attrs.get("thickness", DEFAULT_SHAPE_THICKNESS),
+        f"line {block_line} @shapes thickness",
+    )
+    if default_thickness <= 0:
+        raise SpecError(f"line {block_line}: @shapes thickness must be > 0")
+
+    children: List[Dict[str, Any]] = []
+    analysis_items: List[Dict[str, Any]] = []
+    max_bottom = 0.0
+
+    for offset, raw_line in enumerate(lines):
+        lineno = content_start_line + offset
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        try:
+            tokens = shlex.split(stripped)
+        except ValueError as exc:
+            raise SpecError(f"line {lineno}: {exc}") from exc
+        if not tokens:
+            continue
+        command = tokens[0].lower()
+        rest = tokens[1:]
+
+        if command == "label":
+            allowed = {"x", "y", "text", "size", "color", "anchor", "width"}
+            attrs: Dict[str, str] = {}
+            positional: List[str] = []
+            for token in rest:
+                if "=" in token:
+                    key, value = token.split("=", 1)
+                    key = key.strip().lower()
+                    if key in allowed:
+                        attrs[key] = value.strip()
+                        continue
+                positional.append(token)
+            if "text" not in attrs:
+                if "x" not in attrs and positional:
+                    attrs["x"] = positional.pop(0)
+                if "y" not in attrs and positional:
+                    attrs["y"] = positional.pop(0)
+                if positional:
+                    attrs["text"] = positional.pop(0)
+            if positional:
+                raise SpecError(
+                    f"line {lineno}: unexpected label value {positional[0]!r}"
+                )
+            if "text" not in attrs:
+                raise SpecError(
+                    f'line {lineno}: label needs x y "text" (and optional attrs)'
+                )
+            unknown = set(attrs) - allowed
+            if unknown:
+                raise SpecError(
+                    f"line {lineno}: unknown label attribute(s): "
+                    + ", ".join(sorted(unknown))
+                )
+            local_x = _as_float(attrs.get("x", 0.0), f"line {lineno} label.x")
+            local_y = _as_float(attrs.get("y", 0.0), f"line {lineno} label.y")
+            text = attrs["text"]
+            if not text:
+                raise SpecError(f"line {lineno}: label text must not be empty")
+            size_pt = _as_float(
+                attrs.get("size", styles["body"]["size_pt"]),
+                f"line {lineno} label.size",
+            )
+            if size_pt <= 0:
+                raise SpecError(f"line {lineno}: label size must be > 0")
+            color = _normalize_color(
+                attrs.get("color", styles["body"]["color"]),
+                f"line {lineno} label.color",
+            )
+            wrap_px = _as_float(attrs.get("width", width), f"line {lineno} label.width")
+            if wrap_px <= 0:
+                raise SpecError(f"line {lineno}: label width must be > 0")
+            wrapped = _wrap_text(text, size_pt, wrap_px, char_factor)
+            anchor = attrs.get("anchor", "start").lower()
+            if anchor not in ("start", "middle", "end"):
+                raise SpecError(
+                    f"line {lineno}: label anchor must be start, middle, or end"
+                )
+            child: Dict[str, Any] = {
+                "type": "text",
+                "text": wrapped,
+                "size_pt": size_pt,
+                "color": color,
+                "wrap_px": wrap_px,
+                "y": local_y,
+                "check_overlap": False,
+            }
+            if anchor == "middle":
+                child["center_x"] = local_x
+            elif anchor == "end":
+                child["right_x"] = local_x
+            else:
+                child["x"] = local_x
+            children.append(child)
+            height = estimate_height(wrapped, size_pt, line_factor)
+            max_bottom = max(max_bottom, local_y + height)
+            analysis_items.append(
+                {
+                    "kind": "label",
+                    "line": lineno,
+                    "text": text,
+                    "x": local_x,
+                    "y": local_y,
+                    "size_pt": size_pt,
+                    "color": color,
+                    "anchor": anchor,
+                    "width": wrap_px,
+                    "height": height,
+                }
+            )
+            continue
+
+        if command not in (
+            "rect",
+            "square",
+            "circle",
+            "ellipse",
+            "triangle",
+            "arrow",
+            "stick",
+        ):
+            raise SpecError(f"line {lineno}: unknown shape {command!r}")
+
+        direction: Optional[str] = None
+        if command in ("triangle", "arrow", "stick"):
+            if rest and "=" not in rest[0] and not _is_number(rest[0]):
+                direction = rest.pop(0).lower()
+            else:
+                direction = {"triangle": "up", "arrow": "right", "stick": "horizontal"}[
+                    command
+                ]
+        if direction is not None:
+            rest = [f"direction={direction}"] + rest
+
+        positional = {
+            "rect": ["x", "y", "w", "h"],
+            "square": ["x", "y", "size"],
+            "circle": ["x", "y", "size"],
+            "ellipse": ["x", "y", "w", "h"],
+            "triangle": ["x", "y", "size"],
+            "arrow": ["x", "y", "length"],
+            "stick": ["x", "y", "length"],
+        }[command]
+        attrs = _collect_shape_tokens(rest, positional, lineno)
+        allowed = {
+            "x",
+            "y",
+            "w",
+            "h",
+            "size",
+            "rx",
+            "length",
+            "head",
+            "color",
+            "thickness",
+            "direction",
+        }
+        unknown = set(attrs) - allowed
+        if unknown:
+            raise SpecError(
+                f"line {lineno}: unknown {command} attribute(s): "
+                + ", ".join(sorted(unknown))
+            )
+        local_x = _as_float(attrs.get("x", 0.0), f"line {lineno} {command}.x")
+        local_y = _as_float(attrs.get("y", 0.0), f"line {lineno} {command}.y")
+        attrs["x"] = local_x
+        attrs["y"] = local_y
+        try:
+            svg, svg_width, svg_height, shape_kind = _shape_svg(
+                command, attrs, default_color, default_thickness
+            )
+        except SpecError as exc:
+            raise _shape_block_error(lineno, exc) from exc
+        children.append(
+            {
+                "type": "svg",
+                "svg": svg,
+                "x": local_x,
+                "y": local_y,
+                "label": f"SVG {shape_kind}",
+                "check_overlap": False,
+                "width": svg_width,
+                "height": svg_height,
+            }
+        )
+        max_bottom = max(max_bottom, local_y + svg_height)
+        analysis_items.append(
+            {
+                "kind": "shape",
+                "line": lineno,
+                "name": command,
+                "shape": shape_kind,
+                "direction": direction,
+                "x": local_x,
+                "y": local_y,
+                "width": svg_width,
+                "height": svg_height,
+                "color": _normalize_color(
+                    attrs.get("color", default_color), f"line {lineno} {command}.color"
+                ),
+                "thickness": _as_float(
+                    attrs.get("thickness", default_thickness),
+                    f"line {lineno} {command}.thickness",
+                ),
+                "attrs": dict(attrs),
+            }
+        )
+
+    if not children:
+        raise SpecError(f"line {block_line}: @shapes block is empty")
+
+    computed_height = max(0.0, max_bottom)
+    height_for_flow = (
+        declared_height if declared_height is not None else computed_height
+    )
+    group: Dict[str, Any] = {
+        "type": "group",
+        "items": children,
+        "width": width,
+        "check_overlap": False,
+        "advance_px": height_for_flow,
+    }
+    if "x" in block_attrs:
+        group["x"] = _as_float(block_attrs["x"], f"line {block_line} @shapes x")
+    if "y" in block_attrs:
+        group["y"] = _as_float(block_attrs["y"], f"line {block_line} @shapes y")
+    if "x" in group and "y" in group:
+        group["_absolute"] = True
+    if declared_height is not None:
+        group["height"] = declared_height
+
+    analysis = {
+        "kind": "shapes",
+        "line": block_line,
+        "x": group.get("x"),
+        "y": group.get("y"),
+        "width": width,
+        "height": height_for_flow,
+        "items": analysis_items,
+    }
+    return group, analysis, height_for_flow
+
+
+def _is_number(value: str) -> bool:
+    try:
+        float(value)
+    except ValueError:
+        return False
+    return True
+
+
 def _parse_markdown_items(
     lines: List[str],
     width: float,
@@ -951,12 +1709,49 @@ def _parse_markdown_items(
 ) -> List[Dict[str, Any]]:
     items: List[Dict[str, Any]] = []
     blank_lines = 0
-    for offset, raw_line in enumerate(lines):
-        lineno = start_line + offset
+    index = 0
+    while index < len(lines):
+        raw_line = lines[index]
+        lineno = start_line + index
         stripped = raw_line.strip()
         if not stripped:
             blank_lines += 1
+            index += 1
             continue
+
+        if stripped.startswith("@shapes"):
+            if items and blank_lines:
+                previous = items[-1]
+                previous["_extra_gap"] = (
+                    previous.get("_extra_gap", 0.0)
+                    + min(blank_lines, 2) * paragraph_gap
+                )
+            blank_lines = 0
+            block_attrs = _parse_attrs(stripped[len("@shapes") :].strip())
+            content_lines: List[str] = []
+            end_index = index + 1
+            while end_index < len(lines) and lines[end_index].strip() != "@end":
+                content_lines.append(lines[end_index])
+                end_index += 1
+            if end_index >= len(lines):
+                raise SpecError(f"line {lineno}: @shapes block is missing @end")
+            group, analysis, height = _parse_shapes_block(
+                content_lines,
+                lineno + 1,
+                block_attrs,
+                width,
+                styles,
+                line_factor,
+                char_factor,
+                lineno,
+            )
+            analysis["end_line"] = start_line + end_index
+            items.append(group)
+            if collect is not None:
+                collect.append(analysis)
+            index = end_index + 1
+            continue
+
         content, attrs = _split_line_attrs(stripped)
         if not content:
             raise SpecError(f"line {lineno}: empty text after attributes")
@@ -1070,6 +1865,7 @@ def _parse_markdown_items(
                 }
             )
         items.append(item)
+        index += 1
 
     if not items:
         return items
@@ -1077,9 +1873,12 @@ def _parse_markdown_items(
     for item in items:
         extra = item.pop("_extra_gap", 0.0)
         if extra:
-            base = item.get("advance_px")
-            if base is None:
-                base = estimate_height(item["text"], item["size_pt"], line_factor)
+            if "text" in item:
+                base = item.get("advance_px")
+                if base is None:
+                    base = estimate_height(item["text"], item["size_pt"], line_factor)
+            else:
+                base = item.get("advance_px", item.get("height", 0.0))
             item["advance_px"] = _as_float(base, "advance") + extra
     return items
 
@@ -1090,10 +1889,15 @@ def _split_markdown_blocks(body: str, body_start_line: int) -> List[Dict[str, An
     current_attrs: Dict[str, str] = {}
     current_start = body_start_line
     separator_line: Optional[int] = None
+    in_shapes = False
     for offset, line in enumerate(body.splitlines()):
         lineno = body_start_line + offset
         stripped = line.strip()
-        if stripped.startswith("==="):
+        if stripped.startswith("@shapes"):
+            in_shapes = True
+        elif in_shapes and stripped == "@end":
+            in_shapes = False
+        if not in_shapes and stripped.startswith("==="):
             blocks.append(
                 {
                     "kind": "header" if not blocks else "column",
@@ -1412,6 +2216,10 @@ def verify_pzs(content: str) -> Tuple[List[str], List[Dict[str, Any]]]:
             continue
 
         text = ""
+        shape = ""
+        svg_width = 0.0
+        svg_height = 0.0
+        size_pt: Optional[float] = None
         if class_name == "StringMediaObject":
             if not media_id.startswith("string:") or len(media_id) < 14:
                 problems.append(f"line {lineno}: malformed StringMediaObject media_id")
@@ -1420,19 +2228,39 @@ def verify_pzs(content: str) -> Tuple[List[str], List[Dict[str, Any]]]:
                 if not _HEX_RE.match(color.lower()):
                     problems.append(f"line {lineno}: invalid color {color!r}")
                 text = unquote(media_id[14:])
+                size_pt = BASE_POINTSIZE * math.exp2(scene_zoom + obj_zoom)
+        elif class_name == "SVGMediaObject":
+            decoded = unquote(media_id)
+            if decoded.startswith("embedded:"):
+                svg = decoded[len("embedded:") :]
+                try:
+                    svg_width, svg_height, shape = svg_root_info(svg)
+                except SpecError as exc:
+                    problems.append(f"line {lineno}: invalid embedded SVG: {exc}")
+                else:
+                    text = f"SVG {shape}"
+            else:
+                text = decoded
 
-        size_pt = BASE_POINTSIZE * math.exp2(scene_zoom + obj_zoom)
         screen_x, screen_y = pos_to_screen(px, py, scene_zoom, origin)
+        if size_pt is not None and text:
+            width = estimate_width(text, size_pt, 0.65)
+            height = estimate_height(text, size_pt, 1.85)
+        elif class_name == "SVGMediaObject":
+            width, height = svg_width, svg_height
+        else:
+            width = height = 0.0
         summary.append(
             {
                 "line": lineno,
                 "class": class_name,
                 "text": text,
+                "shape": shape,
                 "zoom": obj_zoom,
                 "size_pt": size_pt,
                 "screen": (screen_x, screen_y),
-                "width": estimate_width(text, size_pt, 0.65) if text else 0.0,
-                "height": estimate_height(text, size_pt, 1.85) if text else 0.0,
+                "width": width,
+                "height": height,
             }
         )
 

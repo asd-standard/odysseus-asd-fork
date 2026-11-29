@@ -3,8 +3,8 @@
 
 This is the local inspector for the board format used by
 ``pzs_from_outline.py``. It reports front matter, header/columns with source
-line numbers, every parsed line and resolved style, then runs the shared builder
-to surface layout/overlap warnings.
+line numbers, every parsed line and resolved style, ``@shapes`` diagram blocks,
+then runs the shared builder to surface layout/overlap warnings.
 
 Usage:
     pzs_board_parser board.board.md
@@ -64,6 +64,41 @@ def _format_home(home: Any) -> str:
         origin = home.get("origin", [0, 0])
         return f"zoom={home.get('zoom', 0):g} origin=({origin[0]:g}, {origin[1]:g})"
     return str(home)
+
+
+def _format_shapes(item: Dict[str, Any]) -> str:
+    shapes = item.get("items", [])
+    shape_count = sum(1 for child in shapes if child.get("kind") == "shape")
+    label_count = sum(1 for child in shapes if child.get("kind") == "label")
+    x = item.get("x")
+    y = item.get("y")
+    where = []
+    if x is not None:
+        where.append(f"x={x:g}")
+    if y is not None:
+        where.append(f"y={y:g}")
+    where_text = (" " + " ".join(where)) if where else " (flow)"
+    lines = [
+        f"  [{item['line']:>4}] @shapes{where_text} "
+        f"width={item['width']:g} height={item['height']:g} "
+        f"({shape_count} shape(s), {label_count} label(s))"
+    ]
+    for child in shapes:
+        if child.get("kind") == "shape":
+            direction = f" {child['direction']}" if child.get("direction") else ""
+            lines.append(
+                f"        [{child['line']:>4}] SVG {child['name']}{direction} "
+                f"{child['width']:g}x{child['height']:g} "
+                f"x={child['x']:g} y={child['y']:g} "
+                f"color=#{child['color']} thickness={child['thickness']:g}"
+            )
+        elif child.get("kind") == "label":
+            lines.append(
+                f"        [{child['line']:>4}] text {child['text']!r} "
+                f"size={child['size_pt']:g} color=#{child['color']} "
+                f"x={child['x']:g} y={child['y']:g}"
+            )
+    return "\n".join(lines)
 
 
 def _format_item(item: Dict[str, Any]) -> str:
@@ -139,9 +174,12 @@ def _print_report(
     print(f"blocks: {len(blocks)} (1 header, {column_count} column(s))")
     for block in blocks:
         items = block.get("items", [])
+        last_line = (
+            max(item.get("end_line", item["line"]) for item in items) if items else 0
+        )
         if block["kind"] == "header":
             if items:
-                line_span = f"lines {block['start_line']}..{items[-1]['line']}"
+                line_span = f"lines {block['start_line']}..{last_line}"
             else:
                 line_span = "empty"
             print(
@@ -151,9 +189,7 @@ def _print_report(
         else:
             separator = block["separator_line"]
             if items:
-                content_span = (
-                    f"content lines {block['start_line']}..{items[-1]['line']}"
-                )
+                content_span = f"content lines {block['start_line']}..{last_line}"
             else:
                 content_span = "empty"
             print(
@@ -162,7 +198,10 @@ def _print_report(
                 f"width={block['width']:g} spacing={block['spacing']:g}"
             )
         for item in items:
-            print(_format_item(item))
+            if item.get("kind") == "shapes":
+                print(_format_shapes(item))
+            else:
+                print(_format_item(item))
 
     print(f"warnings: {len(warnings)}")
     for warning in warnings:

@@ -42,6 +42,7 @@ import math
 import os
 import re
 import sys
+import xml.etree.ElementTree as ET
 from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import unquote
@@ -56,6 +57,83 @@ KNOWN_TYPES = {
 
 _HEX_RE = re.compile(r"^[0-9a-fA-F]{6}$")
 _STROKE_RE = re.compile(r'stroke="(#[0-9a-fA-F]{3,8})"')
+
+
+def _local_tag(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def _svg_length(value: Any) -> Optional[float]:
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if text.endswith("px"):
+        text = text[:-2].strip()
+    if not text or text.endswith("%"):
+        return None
+    try:
+        number = float(text)
+    except ValueError:
+        return None
+    if not math.isfinite(number) or number <= 0:
+        return None
+    return number
+
+
+def _svg_info(svg: str) -> Optional[Tuple[float, float, str]]:
+    """Return (width, height, shape_kind) for an embedded SVG."""
+    try:
+        root = ET.fromstring(svg)
+    except ET.ParseError:
+        return None
+    if _local_tag(root.tag) != "svg":
+        return None
+    width = _svg_length(root.get("width"))
+    height = _svg_length(root.get("height"))
+    viewbox = root.get("viewBox") or root.get("viewbox")
+    if viewbox:
+        parts = [part for part in re.split(r"[,;\s]+", viewbox.strip()) if part]
+        if len(parts) == 4:
+            try:
+                view_w = float(parts[2])
+                view_h = float(parts[3])
+            except ValueError:
+                view_w = view_h = 0.0
+            if view_w > 0 and view_h > 0:
+                if width is None:
+                    width = view_w
+                if height is None:
+                    height = view_h
+    if width is None or height is None:
+        return None
+
+    counts = {"rect": 0, "circle": 0, "ellipse": 0, "line": 0, "polygon": 0}
+    polygons: List[ET.Element] = []
+    for element in root.iter():
+        tag = _local_tag(element.tag)
+        if tag in counts:
+            counts[tag] += 1
+        if tag == "polygon":
+            polygons.append(element)
+    if counts["rect"] == 1 and sum(counts.values()) == 1:
+        kind = "rect"
+    elif counts["circle"] == 1 and sum(counts.values()) == 1:
+        kind = "circle"
+    elif counts["ellipse"] == 1 and sum(counts.values()) == 1:
+        kind = "ellipse"
+    elif (
+        counts["line"] == 0
+        and len(polygons) == 1
+        and len((polygons[0].get("points") or "").split()) == 3
+    ):
+        kind = "triangle"
+    elif counts["line"] == 1 and counts["polygon"] == 1:
+        kind = "arrow"
+    elif counts["line"] == 1 and counts["polygon"] == 0:
+        kind = "stick"
+    else:
+        kind = "svg"
+    return width, height, kind
 
 
 def _is_header(fields: List[str]) -> bool:
@@ -77,7 +155,9 @@ def _split_pdf(media_id: str) -> Tuple[str, Optional[int]]:
     return media_id, None
 
 
-def parse(text: str) -> Tuple[Optional[List[float]], List[Dict[str, Any]], List[str], List[str]]:
+def parse(
+    text: str,
+) -> Tuple[Optional[List[float]], List[Dict[str, Any]], List[str], List[str]]:
     """Parse a PZS document.
 
     Returns:
@@ -101,7 +181,9 @@ def parse(text: str) -> Tuple[Optional[List[float]], List[Dict[str, Any]], List[
     for lineno, line in enumerate(lines, 1):
         if not line.strip():
             if not expect_header:
-                warnings.append(f"line {lineno}: blank line (ZooUI's loader would abort)")
+                warnings.append(
+                    f"line {lineno}: blank line (ZooUI's loader would abort)"
+                )
             continue
 
         fields = line.split()
@@ -150,7 +232,11 @@ def parse(text: str) -> Tuple[Optional[List[float]], List[Dict[str, Any]], List[
         }
 
         if class_name == "StringMediaObject":
-            if media_id.startswith("string:") and len(media_id) >= 14 and _HEX_RE.match(media_id[7:13]):
+            if (
+                media_id.startswith("string:")
+                and len(media_id) >= 14
+                and _HEX_RE.match(media_id[7:13])
+            ):
                 obj["color"] = media_id[7:13].lower()
                 obj["text"] = media_id[14:]
             else:
@@ -165,6 +251,13 @@ def parse(text: str) -> Tuple[Optional[List[float]], List[Dict[str, Any]], List[
                 obj["svg"] = svg
                 match = _STROKE_RE.search(svg)
                 obj["color"] = match.group(1).lower() if match else None
+                info = _svg_info(svg)
+                if info is None:
+                    warnings.append(
+                        f"line {lineno}: embedded SVG could not be parsed for dimensions"
+                    )
+                else:
+                    obj["svg_width"], obj["svg_height"], obj["shape"] = info
             else:
                 obj["path"] = media_id
         elif class_name == "PdfMediaObject":
@@ -197,7 +290,9 @@ def _anchor_name(anchor: Dict[str, Any]) -> str:
     return os.path.basename(_anchor_path(anchor))
 
 
-def _dedupe(items: List[Tuple[float, Dict[str, Any]]], key: str) -> List[Tuple[float, Dict[str, Any]]]:
+def _dedupe(
+    items: List[Tuple[float, Dict[str, Any]]], key: str
+) -> List[Tuple[float, Dict[str, Any]]]:
     """Keep the nearest copy of each distinct text/path within one cluster."""
     best: Dict[str, Tuple[float, Dict[str, Any]]] = {}
     for distance, obj in items:
@@ -247,16 +342,22 @@ def cluster(
                 nearest: Optional[Dict[str, Any]] = None
                 nearest_distance = math.inf
                 for anchor in anchors:
-                    distance = math.hypot(item["x"] - anchor["x"], item["y"] - anchor["y"])
+                    distance = math.hypot(
+                        item["x"] - anchor["x"], item["y"] - anchor["y"]
+                    )
                     if distance < nearest_distance:
                         nearest = anchor
                         nearest_distance = distance
                 if nearest is not None and nearest_distance <= threshold:
-                    groups[anchor_index[id(nearest)]][key].append((nearest_distance, item))
+                    groups[anchor_index[id(nearest)]][key].append(
+                        (nearest_distance, item)
+                    )
         else:
             for anchor in anchors:
                 for item in items:
-                    distance = math.hypot(item["x"] - anchor["x"], item["y"] - anchor["y"])
+                    distance = math.hypot(
+                        item["x"] - anchor["x"], item["y"] - anchor["y"]
+                    )
                     if distance <= threshold:
                         groups[anchor_index[id(anchor)]][key].append((distance, item))
 
@@ -355,6 +456,23 @@ def _layout_items(
                 visible=visible,
                 box=(screen_x, screen_y, screen_x + width, screen_y + height),
             )
+        elif obj["type"] == "SVGMediaObject":
+            intrinsic_w = obj.get("svg_width")
+            intrinsic_h = obj.get("svg_height")
+            if intrinsic_w and intrinsic_h:
+                scale = math.exp2(scene_zoom + obj["zoom"])
+                width = intrinsic_w * scale
+                height = intrinsic_h * scale
+                visible = (
+                    min(width, height) > min(canvas_w, canvas_h) / 55
+                    and max(width, height) < max(canvas_w, canvas_h) / 0.5
+                )
+                item.update(
+                    width=width,
+                    height=height,
+                    visible=visible,
+                    box=(screen_x, screen_y, screen_x + width, screen_y + height),
+                )
         items.append(item)
     return items
 
@@ -384,7 +502,9 @@ def _layout_overlaps(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 right_item, left_item, left_w = right, left, left["width"]
             else:
                 right_item, left_item, left_w = left, right, right["width"]
-            need_x = (left_item["screen"][0] + (left_w or 0.0) + 8) - right_item["screen"][0]
+            need_x = (left_item["screen"][0] + (left_w or 0.0) + 8) - right_item[
+                "screen"
+            ][0]
             overlaps.append(
                 {
                     "left": left,
@@ -406,6 +526,11 @@ def _object_label(obj: Dict[str, Any]) -> str:
     if obj["type"] == "PdfMediaObject":
         return f"{os.path.basename(obj.get('path', '?'))}:page:{obj.get('page', '?')}"
     if obj["type"] == "SVGMediaObject":
+        if obj.get("svg_width") and obj.get("svg_height"):
+            return (
+                f"SVG {obj.get('shape', 'svg')} "
+                f"{obj['svg_width']:g}x{obj['svg_height']:g}"
+            )
         return os.path.basename(obj.get("path", "embedded-svg"))
     return obj.get("path") or obj.get("media_id", "")
 
@@ -454,6 +579,41 @@ def _print_layout_report(
                     item["visible"],
                 )
             )
+        elif obj["type"] == "SVGMediaObject":
+            if item["width"] is not None:
+                print(
+                    "[%2d] SVGMediaObject line=%d pos=(%g,%g) zoom=%g "
+                    "screen=(%.1f,%.1f) intrinsic=%gx%g onscreen=%.1fx%.1f "
+                    "visible=%s"
+                    % (
+                        item["index"],
+                        obj.get("line", 0),
+                        obj["x"],
+                        obj["y"],
+                        obj["zoom"],
+                        item["screen"][0],
+                        item["screen"][1],
+                        obj.get("svg_width", 0),
+                        obj.get("svg_height", 0),
+                        item["width"],
+                        item["height"],
+                        item["visible"],
+                    )
+                )
+            else:
+                print(
+                    "[%2d] SVGMediaObject line=%d pos=(%g,%g) zoom=%g "
+                    "screen=(%.1f,%.1f) intrinsic=unknown"
+                    % (
+                        item["index"],
+                        obj.get("line", 0),
+                        obj["x"],
+                        obj["y"],
+                        obj["zoom"],
+                        item["screen"][0],
+                        item["screen"][1],
+                    )
+                )
         else:
             print(
                 "[%2d] %s line=%d pos=(%g,%g) zoom=%g screen=(%.1f,%.1f)"
@@ -604,7 +764,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     threshold = (
         args.threshold
         if args.threshold is not None
-        else (args.threshold_positional if args.threshold_positional is not None else 25000.0)
+        else (
+            args.threshold_positional
+            if args.threshold_positional is not None
+            else 25000.0
+        )
     )
 
     try:
@@ -618,7 +782,11 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.verbose:
         try:
-            parts = [part for part in re.split(r"[x×, ]+", args.canvas.strip().lower()) if part]
+            parts = [
+                part
+                for part in re.split(r"[x×, ]+", args.canvas.strip().lower())
+                if part
+            ]
             if len(parts) != 2:
                 raise ValueError
             canvas_w, canvas_h = float(parts[0]), float(parts[1])

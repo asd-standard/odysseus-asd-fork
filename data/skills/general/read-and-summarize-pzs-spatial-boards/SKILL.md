@@ -1,7 +1,7 @@
 ---
 name: read-and-summarize-pzs-spatial-boards
-description: Read, parse, verify, and summarize ZooUI .pzs spatial boards: decode 3/6-field camera headers and 5-field object records, URL-decode string/SVG payloads, and cluster notes around PDF anchors by scene-coordinate proximity.
-version: 2.0.4
+description: "Read, parse, verify, and summarize ZooUI .pzs spatial boards: decode 3/6-field camera headers and 5-field object records, URL-decode string/SVG payloads, and cluster notes around PDF anchors by scene-coordinate proximity."
+version: 2.0.5
 category: general
 tags: [pzs, zooui, spatial-canvas, parsing, verification, clustering]
 status: published
@@ -152,7 +152,8 @@ If the command is not installed, use
 - `--verify`: validate structure only; `--strict` turns warnings into errors.
 - `--verbose`: detailed layout report with each object's screen position,
   estimated size, visibility, and pairwise overlap warnings with concrete
-  `objects[i]` fixes. Use `--canvas WIDTHxHEIGHT` if the viewport is not
+  `objects[i]` fixes. `SVGMediaObject` entries also show intrinsic and
+  on-screen dimensions. Use `--canvas WIDTHxHEIGHT` if the viewport is not
   1280×720. This is the report to paste back to the agent when a `.board.md`
   conversion looks wrong.
 

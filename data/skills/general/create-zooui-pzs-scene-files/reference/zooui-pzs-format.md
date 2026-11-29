@@ -138,6 +138,31 @@ On load, `embedded:` content is stored in the SVG cache and a normal
 not portable: the loader can resolve it only while the cache entry still exists.
 Normal file paths are the safe choice for authored boards.
 
+### Built-in SVG shapes
+
+ZooUI ships single-element SVG templates in `zooui/data/SVG/`:
+`square.svg`, `circle.svg`, `up_triangle.svg`, `down_triangle.svg`, the
+`*_arrow.svg` set, and the `*_stick.svg` set. The SVG picker applies the chosen
+colour and thickness and creates one `SVGMediaObject` per template.
+
+The `.board.md` `@shapes` block mirrors those templates without embedding a
+composite diagram. Each shape line is emitted as its own
+`SVGMediaObject` with an `embedded:` single-element SVG:
+
+```text
+@shapes x=45 y=650 width=1190 height=260
+rect x=0 y=0 w=220 h=80 color=#38bdf8 thickness=4
+arrow right x=240 y=40 length=140 color=#38bdf8 thickness=4
+label x=400 y=40 "Synthesis" size=20 color=#fb923c anchor=middle
+@end
+```
+
+The resulting PZS contains two `SVGMediaObject` records and one
+`StringMediaObject` label, not a composite SVG. The keep-single-element rule is
+important: `svgsquareutils`, `svgcircleutils`, `svgtriangleutils`,
+`svgarrowutils`, and `svgstickutils` recognize those shapes, and ZooUI’s
+Modify SVG dialog can edit each one independently.
+
 ### `PdfMediaObject`
 
 ```

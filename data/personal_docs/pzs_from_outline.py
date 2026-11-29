@@ -9,7 +9,8 @@ This is the local companion to ``pzs_parser.py``:
 
 The outline format is documented in the ``create-zooui-pzs-scene-files`` skill.
 It supports optional YAML-ish front matter, ``===`` column separators, per-line
-attributes, and the shared builder in ``src/pzs_builder.py``.
+attributes, ``@shapes`` diagram blocks, and the shared builder in
+``src/pzs_builder.py``.
 """
 
 from __future__ import annotations

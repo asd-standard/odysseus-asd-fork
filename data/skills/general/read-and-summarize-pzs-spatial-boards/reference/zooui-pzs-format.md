@@ -138,6 +138,10 @@ On load, `embedded:` content is stored in the SVG cache and a normal
 not portable: the loader can resolve it only while the cache entry still exists.
 Normal file paths are the safe choice for authored boards.
 
+The `.board.md` `@shapes` block generates one embedded SVG per built-in shape
+template (`rect`, `circle`/`ellipse`, triangle, arrow, stick), so every shape is
+a separate standard `SVGMediaObject` and remains selectable/editable in ZooUI.
+
 ### `PdfMediaObject`
 
 ```

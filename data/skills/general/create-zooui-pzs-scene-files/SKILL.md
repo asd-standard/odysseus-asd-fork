@@ -1,7 +1,7 @@
 ---
 name: create-zooui-pzs-scene-files
-description: Create a Markdown `.board.md` outline in the Library, validate it with pzs_board_parser, then convert it locally with pzs_from_outline to a ZooUI `.pzs` scene. Covers front matter, `===` columns, per-line spatial/style directives, camera settings, and the local validation/feedback loop.
-version: 2.1.0
+description: Create a Markdown `.board.md` outline in the Library, validate it with pzs_board_parser, then convert it locally with pzs_from_outline to a ZooUI `.pzs` scene. Covers front matter, `===` columns, per-line spatial/style directives, `@shapes` diagrams made of separate SVGMediaObjects, camera settings, and the local validation/feedback loop.
+version: 2.2.0
 category: general
 tags: [zooui, pzs, scene-authoring, markdown, coordinates, text-board]
 status: published
@@ -14,8 +14,8 @@ created: "2026-11-28T17:01:32Z"
 ## When to Use
 
 Use when the user asks you to create, generate, author, design, or fix a ZooUI
-scene/board/spatial canvas saved as a `.pzs` file, especially a text-only board,
-zoomable notes, or a mind-map-like layout that the user will open with ZooUI
+scene/board/spatial canvas saved as a `.pzs` file, especially a text board,
+text-plus-shapes diagram, zoomable notes, or a mind-map-like layout that the user will open with ZooUI
 (File → Open Scene).
 
 For reading, parsing, verifying, or summarizing an existing `.pzs`, use
@@ -167,6 +167,59 @@ Nudged line {x=120}
 For an intentional free canvas, use `x` and `y` on the line. For normal content,
 omit both and let the column stack it.
 
+## Shapes and diagrams
+
+Use an `@shapes` block to draw schemes with ZooUI’s built-in single-element SVG
+templates. The block is only a source shorthand: **each shape line becomes its
+own standard `SVGMediaObject`**, so every shape is independently selectable and
+editable with ZooUI’s Modify SVG dialog. There is no composite SVG object.
+
+```text
+@shapes x=45 y=650 width=1190 height=260 color=#94a3b8 thickness=4
+rect x=0 y=0 w=220 h=80 color=#38bdf8
+circle x=250 y=0 size=100 color=#fb923c
+triangle up x=380 y=0 size=80 color=#34d399
+arrow right x=500 y=40 length=140 color=#38bdf8
+stick horizontal x=680 y=40 length=100
+label x=900 y=40 "Synthesis" size=20 color=#fb923c anchor=middle
+@end
+```
+
+The block expands to five `SVGMediaObject` records plus one
+`StringMediaObject` for the label. The shape SVGs contain exactly one primitive
+(plus one polygon for an arrow), matching ZooUI’s shape detection:
+
+| Command | Emitted SVG |
+|---|---|
+| `rect x y w h [rx=...]` / `square x y size` | one `<rect>` |
+| `circle x y size` / `ellipse x y w h` | one `<circle>` or `<ellipse>` |
+| `triangle up\|down x y size` | one 3-point `<polygon>` |
+| `arrow DIRECTION x y length` | one `<line>` + one `<polygon>` |
+| `stick ORIENTATION x y length` | one `<line>` |
+| `label x y "text"` | a separate `StringMediaObject` |
+
+- Arrow directions: `right`, `left`, `up`, `down`, `upright`, `upleft`,
+  `downright`, `downleft`.
+- Stick orientations: `horizontal`, `vertical`, `diagonal`.
+- Common shape attributes: `color=#rrggbb`, `thickness=N`, `rx=N`,
+  `head=N` (arrows).
+- `x`/`y` inside the block are local coordinates; the block’s `x`/`y` are the
+  screen origin. With both block coordinates the group is absolute; without
+  them it flows inside the current column. `height` controls the flow advance
+  and is auto-computed when omitted.
+- Shape `x`/`y` are the top-left of that shape’s SVG object. `w`/`h`/`size`
+  describe the visible primitive; the emitted SVG object is slightly larger
+  because of stroke padding. `pzs_board_parser` prints the exact object size.
+- Labels are separate ZooUI text objects, so they remain independently
+  editable. Moving a shape does not move its label.
+- Use `pzs_board_parser` to see shape lines, sizes, and flow heights.
+  `pzs_parser --verbose` reports each SVG box, visibility, and overlaps.
+- Diagram children are intentionally excluded from the builder’s blocking
+  text-overlap check; overlapping arrows/labels inside a diagram are expected.
+  Inspect the verbose PZS report instead.
+- Do not put raw SVG or a composite diagram in `@shapes`; the only supported
+  geometry is the built-in template set above.
+
 ## Local build and feedback loop
 
 Install the commands once from the Odyssey repo:
@@ -270,7 +323,9 @@ token-heavy; use it only for pixel-precise layouts and read
 - `make_library_file` always creates a new document. On a revision, create
   `<slug>-v2.board.md`; do not delete/recreate in a loop.
 - The `.board.md` is **not** normal Markdown. `#`/`##`/`-`/`>` are ZooUI styles;
-  bold/italic/links are literal. Do not put `===` inside a text line.
+  bold/italic/links are literal. Do not put `===` inside a text line. Inside an
+  `@shapes` block, `===` is treated as shape content and the block must be
+  closed with `@end`.
 - Front matter delimiters are exactly `---` at the start and a closing `---`
   line. Do not use `...`.
 - Attribute values cannot contain spaces. Put the `{...}` block at the very end
@@ -279,7 +334,11 @@ token-heavy; use it only for pixel-precise layouts and read
   Use both for absolute placement; use only one for an in-flow nudge.
 - The builder rejects overlapping text unless `allow_overlap: true` is in the
   front matter or the user passes `--allow-overlap`. Do not enable it just to
-  silence a real collision; fix the spacing or use columns.
+  silence a real collision; fix the spacing or use columns. Shape and label
+  children inside `@shapes` are excluded from this blocking check.
+- Each `@shapes` line must be one built-in shape or label. Do not create a
+  composite SVG or raw SVG; the agent-facing format intentionally emits one
+  standard SVGMediaObject per shape.
 - ZooUI hides strings that are too wide or too tall for the viewport. At
   1280×720 keep the estimated width under 1280 px and the font above ~10 pt.
 - There is no z-index. Render order is by on-screen area (`smaller_on_top` by
@@ -304,7 +363,8 @@ The user/script verifies the actual scene:
 - `pzs_from_outline <slug>.board.md` exits 0 and writes `<slug>.pzs`.
 - `pzs_parser <slug>.pzs --verify --strict` reports no warnings/errors.
 - `pzs_parser <slug>.pzs --verbose` shows `visible=True`, no `overlap
-  warnings`, and sensible `screen`/`pt`/`est` values.
+  warnings`, and sensible `screen`/`pt`/`est` values. For diagrams it lists
+  each `SVGMediaObject` with `intrinsic` and `onscreen` dimensions.
 - Opening the file in ZooUI shows readable text with no clipping or collisions.
 
 ## Worked example

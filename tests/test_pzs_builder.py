@@ -61,7 +61,7 @@ def test_build_rejects_invalid_color():
 def test_build_rejects_non_text_type():
     spec = _simple_spec()
     spec["objects"][0]["type"] = "tiled"
-    with pytest.raises(SpecError, match="text-only"):
+    with pytest.raises(SpecError, match="unsupported type"):
         build_pzs(spec)
 
 
