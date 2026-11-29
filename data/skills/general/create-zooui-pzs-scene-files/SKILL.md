@@ -64,6 +64,9 @@ zoomable notes, or a mind-map-like layout that the user will open with ZooUI
   promise to run `make_pzs.py`, execute Python, or write a filesystem path.
 - `make_library_file` creates a SQLite Library document, not a file on disk. The
   user must Export it from the Library to get a real `.pzs`.
+- `make_library_file` always creates a new document. If you regenerate a board
+  with the same name, delete the previous copy with
+  `manage_documents action=delete`, or use a new filename.
 - Spec mode requires a filename ending in `.pzs`. Provide either `content` or
   `spec`, never both.
 - Single-document Export preserves an existing `.pzs` extension after the export
