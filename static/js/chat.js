@@ -5449,62 +5449,6 @@ import { scheduleLibraryRefresh } from './libraryRefresh.js';
       }
     });
 
-    // Download a ZooUI .pzs from a `pzs-outline` fence
-    document.addEventListener('click', async (e) => {
-      const btn = e.target.closest('.pzs-download');
-      if (!btn) return;
-      e.stopPropagation();
-      const pre = btn.closest('pre');
-      const codeEl = pre?.querySelector('code');
-      const raw = (codeEl?.textContent || '').trim();
-      if (!raw) {
-        uiModule?.showError?.('Empty PZS outline');
-        return;
-      }
-      let payload;
-      try {
-        payload = JSON.parse(raw);
-      } catch (_) {
-        uiModule?.showError?.('Invalid PZS outline JSON');
-        return;
-      }
-      const label = btn.innerHTML;
-      btn.disabled = true;
-      try {
-        const res = await fetch('/api/pzs/build', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'same-origin',
-          body: JSON.stringify(payload),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          const detail = data.detail || data.error || 'Could not build the .pzs file';
-          uiModule?.showError?.(typeof detail === 'string' ? detail : JSON.stringify(detail));
-          return;
-        }
-        const blob = new Blob([data.content || ''], { type: 'text/plain' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = data.filename || 'board.pzs';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 2000);
-        if (Array.isArray(data.warnings) && data.warnings.length) {
-          uiModule?.showToast?.(`Downloaded ${data.filename} (${data.warnings.length} warning(s))`);
-        } else {
-          uiModule?.showToast?.(`Downloaded ${data.filename}`);
-        }
-      } catch (err) {
-        uiModule?.showError?.(`Could not build the .pzs file: ${err.message || err}`);
-      } finally {
-        btn.disabled = false;
-        btn.innerHTML = label;
-      }
-    });
-
     // Edit code button delegation — toggle contentEditable on the code element
     document.addEventListener('click', (e) => {
       const btn = e.target.closest('.edit-code');
@@ -5553,7 +5497,7 @@ import { scheduleLibraryRefresh } from './libraryRefresh.js';
     // Tapping a code block body (not its buttons) toggles the overlay
     // copy/edit/run buttons, which otherwise cover the text on mobile.
     document.addEventListener('click', (e) => {
-      if (e.target.closest('.copy-code, .edit-code, .run-code, .pzs-download')) return;
+      if (e.target.closest('.copy-code, .edit-code, .run-code')) return;
       const pre = e.target.closest('pre');
       if (!pre || !pre.querySelector('.copy-code')) return;
       // Don't hide while editing — the buttons (incl. the Done checkmark) matter.

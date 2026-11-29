@@ -1,7 +1,7 @@
 ---
 name: create-zooui-pzs-scene-files
-description: Create ZooUI .pzs text-scene files from a compact JSON outline in a chat pzs-outline download fence (or the Library fallback), with correct 3/6-field camera headers, URL-encoded StringMediaObject records, screen-to-world coordinates, and visibility checks.
-version: 1.3.0
+description: Create ZooUI .pzs text-scene files from a JSON layout spec, with correct 3/6-field camera headers, URL-encoded StringMediaObject records, screen-to-world coordinates, and visibility checks.
+version: 1.2.0
 category: general
 tags: [zooui, pzs, scene-authoring, coordinates, text-board]
 status: published
@@ -21,60 +21,56 @@ zoomable notes, or a mind-map-like layout that the user will open with ZooUI
 
 ## Procedure
 
-1. This procedure is self-contained. Do **not** call `manage_skills view` for a
-   normal board, and do not load the 15 KB reference unless the user needs the
-   advanced `objects` form or debugging.
+1. Load the full skill with `manage_skills action="view"`. Load
+   `reference/zooui-pzs-format.md` only for the advanced object form, custom
+   coordinates, or debugging — not for a normal text board.
 2. Design the content, not the coordinates. Prefer one to three columns. The
-   chat download button and server builder handle wrapping and positioning;
-   do not compute `x`/`y`.
-3. End your response with a `pzs-outline` fence containing the compact JSON
-   spec:
+   server stacks, wraps, and positions everything; do not compute `x`/`y`.
+3. Create the Library document with the compact outline mode:
 
-   ````markdown
-   ```pzs-outline
+   ```make_library_file
    {"name": "<slug>.pzs", "spec": {"header": "# Title\nSubtitle\n\nIntro paragraph...", "columns": ["## Column 1\n- item\n- item", "## Column 2\n- item\n- item", "## Column 3\n- item\n- item"], "column_gap": 20}}
    ```
-   ````
 
-   The chat renders a **Download .pzs** button. `header` is full-width at the
-   top; `columns` are side-by-side with equal widths. Use `outline` instead of
-   `header`/`columns` for a single column. Markup: `#` title, `##` heading,
-   `###` subheading, `-`/`*` bullet, `>` caption, plain line body. Optional
-   `column_widths`, `styles`, and `allow_overlap`.
-4. Do **not** call a tool for the normal path. The fence is not
-   `make_library_file`; it does not create a Library document.
-5. If the Download button reports an overlap or validation error, fix the spec
-   (prefer columns) and send a corrected fence.
-6. Tell the user: click **Download .pzs**, then open the file in ZooUI →
-   File → Open Scene. There is no Library or export step.
-7. Only if the user explicitly asks to store the board in the Library, use
-   `make_library_file` with the same `spec` and then Library → Export. That is
-   the fallback path.
-8. Use the advanced `objects` form only for pixel-precise layouts; it is
-   token-heavy. See the reference for that form.
+   `header` is full-width at the top; `columns` are side-by-side with equal
+   widths. Use `outline` instead of `header`/`columns` for a single column.
+   Markup: `#` title, `##` heading, `###` subheading, `-`/`*` bullet, `>`
+   caption, plain line body. Optional `column_widths`, `styles`, and
+   `allow_overlap`.
+4. Omit `folder` so the document lands in Unfiled without an approval card. Use
+   a folder only if the user asks; creating outside Unfiled triggers a human
+   approval.
+5. Verify the document:
+   `list_library_files`, then `read_library_file name="<slug>.pzs"`. Check that
+   the header has 3 or 6 numeric fields and every object line has exactly five
+   whitespace-separated fields.
+6. Tell the user how to get the file: Library → select `<slug>.pzs` → **Export**
+   → open the downloaded file with ZooUI → File → Open Scene. The exported file
+   keeps the `.pzs` extension. If an older build produces `<slug>.pzs.txt`, use
+   the multi-select/zip Export or rename it.
+7. Do not claim to have written a filesystem path, run Python, or run
+   `make_pzs.py`. The Odysseus agent has no shell/Python/filesystem tools on
+   this branch.
+8. Use the advanced `objects` form only when the user needs pixel-precise
+   placement; it is token-heavy. See the reference for that form.
 
 ## Pitfalls
 
-- Prefer the `pzs-outline` fence. It is one response with no tool round, no
-  readback, and no Library/export step.
-- The fence content is the compact JSON spec (`name` + `spec`), not the full
-  PZS, a Python script, or a tool call.
-- Do not call `manage_skills view` or load the 15 KB reference for a normal
-  board. Load the reference only for advanced `objects`, custom coordinates, or
-  debugging.
-- Do not verify by calling `read_library_file` or `make_library_file`; the
-  Download button/endpoint validates. Only read back if the user chose the
-  Library fallback.
+- Prefer the compact `header`/`columns` outline. It is far cheaper in tokens
+  than the full object graph and lets the server handle stacking and wrapping.
+- Do not load the 15 KB format reference for a normal text board. Load it only
+  for the advanced `objects` form, custom coordinates, or debugging.
 - This spec mode is **text-only**. It emits only `StringMediaObject`; do not use
   it for images, SVG, or PDF unless you deliberately extend the builder.
 - The agent has **no shell/Python/filesystem tools** on this branch. Do not
   promise to run `make_pzs.py`, execute Python, or write a filesystem path.
-- **Library fallback only** (when the user asks to store the board):
-  `make_library_file` creates a SQLite Library document, not a file on disk;
-  the user must Export it. It always creates a new document, so delete a
-  previous copy with `manage_documents action=delete` or use a new filename.
-- Library fallback spec mode requires a filename ending in `.pzs`. Provide
-  either `content` or `spec`, never both.
+- `make_library_file` creates a SQLite Library document, not a file on disk. The
+  user must Export it from the Library to get a real `.pzs`.
+- `make_library_file` always creates a new document. If you regenerate a board
+  with the same name, delete the previous copy with
+  `manage_documents action=delete`, or use a new filename.
+- Spec mode requires a filename ending in `.pzs`. Provide either `content` or
+  `spec`, never both.
 - Single-document Export preserves an existing `.pzs` extension after the export
   fix. On an older build it may append `.txt`; use multi-select/zip Export or
   rename it.
@@ -91,59 +87,46 @@ zoomable notes, or a mind-map-like layout that the user will open with ZooUI
   Real line height is about 1.8× the point size, and multi-line text multiplies
   it. Use `column` blocks instead of hand-computed `y` values.
 - The builder reports overlap warnings with concrete `x`/`y` adjustments. Fix
-  those before finalizing; switch to a `column` block when possible. The
-  builder/endpoint rejects overlapping boards unless `spec.allow_overlap` is
-  set to `true` for intentional layering.
+  those before finalizing; switch to a `column` block when possible. The tool
+  rejects overlapping boards unless `spec.allow_overlap` is set to `true` for
+  intentional layering.
 - There is no z-index. Render order is by on-screen area (`smaller_on_top` by
   default), not by file order.
 - The opening animation starts 5 zoom levels out and moves to the saved camera.
   Content outside the saved 1280×720 frame may require panning.
 - Font metrics differ slightly by platform. The builder estimates them; confirm
   visually in ZooUI.
-- **Library fallback only:** the agent cannot run the structural parser; the
-  user can run `data/personal_docs/pzs_parser.py` locally. For the fence path,
-  the endpoint validates the file.
+- The agent cannot run the structural parser. Verify with `read_library_file`
+  and manual inspection; the user can run `data/personal_docs/pzs_parser.py`
+  locally if needed.
 - For very large boards or non-ASCII text, recommend the optional local helper
   `scripts/make_pzs.py` rather than hand-writing encoded records.
 
 ## Verification
 
-- The response ends with a `pzs-outline` fence containing valid JSON with
-  `name` and `spec`.
-- The user clicks **Download .pzs** and gets `<name>.pzs` without an error
-  toast. If the button reports an overlap or validation error, fix the spec
-  (prefer columns) and resend the fence.
-- Open the downloaded file in ZooUI. Confirm the text is visible, not clipped,
-  and not overlapping. If text is missing, check `size_pt`, the estimated
-  width, and `scene.zoom`.
-- The builder validates the 3/6-field header and five-field object structure;
-  you do not need to read the file back.
-- **Library fallback only:** `make_library_file` returns `exit_code: 0` and a
-  document id; `list_library_files` / `read_library_file` show the document;
-  the user Exports it from the Library.
+- `make_library_file` returns `exit_code: 0` and a document id.
+- `list_library_files` shows `<slug>.pzs`, and
+  `read_library_file name="<slug>.pzs"` returns the generated text.
+- The header has 3 or 6 numeric fields; every object line has exactly 5
+  whitespace-separated fields.
+- The tool output has no overlap warnings. If it does, apply the suggested
+  `x`/`y` adjustment or switch to a `column` block, then regenerate.
+- Each `StringMediaObject` media ID starts with `string:`, has six hex color
+  digits, and URL-decodes to readable text.
+- The user exports the document from the Library and opens it in ZooUI. Confirm
+  the text is visible, not clipped, and not overlapping. If text is missing,
+  check `size_pt`, the estimated width, and `scene.zoom`.
 - The agent cannot run the parser. If deeper validation is needed, ask the user
   to run `python3 data/personal_docs/pzs_parser.py <file>.pzs --verify --strict`
   on the exported file.
 
 ## Reference
 
-**Chat download fence (preferred)**
+**Compact outline mode (preferred)**
 
-End the response with:
-
-````markdown
-```pzs-outline
+```make_library_file
 {"name": "starter-board.pzs", "spec": {"header": "# Title\nSubtitle\n\nIntro paragraph...", "columns": ["## Column 1\n- item\n- item", "## Column 2\n- item\n- item"], "column_gap": 20}}
 ```
-````
-
-The chat renders a **Download .pzs** button. It posts the JSON to
-`/api/pzs/build`, which uses the same builder, and the browser downloads the
-file. No Library document and no Export step.
-
-**Compact outline spec**
-
-The `spec` inside the fence (and the Library fallback) supports:
 
 - `header`: full-width markdown-ish block at the top.
 - `columns`: array of markdown-ish strings, placed side-by-side with equal widths.
@@ -154,21 +137,9 @@ The `spec` inside the fence (and the Library fallback) supports:
   `styles` (override `title`/`h2`/`h3`/`bullet`/`caption`/`body` size/color), and
   `allow_overlap` (default false).
 - `scene`/`canvas`/`defaults` are optional; the defaults are a 1280×720 canvas
-  with an 80px margin. The builder wraps each line to its column width and
+  with an 80px margin. The server wraps each line to its column width and
   stacks items with safe spacing.
 - Overlapping text boxes are rejected unless `allow_overlap` is true.
-
-**Library fallback**
-
-Only when the user explicitly wants the board in the Library, call
-`make_library_file` with the same spec, then have the user Export it:
-
-```make_library_file
-{"name": "starter-board.pzs", "spec": {"header": "# Title\nSubtitle", "columns": ["## Column 1\n- item", "## Column 2\n- item"]}}
-```
-
-Library → select the document → **Export** → open the file in ZooUI. The
-single-document Export preserves the `.pzs` extension.
 
 **Advanced object mode**
 
@@ -196,15 +167,19 @@ header + columns example.
 
 **Worked example**
 
-Emit:
+Spec:
 
-````markdown
-```pzs-outline
+```json
 {"name": "starter-board.pzs", "spec": {"outline": "# ZooUI Text Board\nA generated text-only scene"}}
 ```
-````
 
-Click **Download .pzs**. The downloaded file starts with:
+Create the Library document:
+
+```make_library_file
+{"name": "starter-board.pzs", "spec": {"outline": "# ZooUI Text Board\nA generated text-only scene"}}
+```
+
+The stored document content starts with:
 
 ```
 0	0	0	0	0	0
@@ -217,7 +192,8 @@ The `outline` form is a single full-width column: the title starts at the
 default margin (`80`) and the body is placed at `201.2`, computed from the
 title's line height plus stack spacing.
 
-Open the downloaded file in ZooUI. There is no Library or Export step.
+Verify with `read_library_file name="starter-board.pzs"`, then Export it from
+the Library and open the downloaded file in ZooUI.
 
 **Full reference**
 
@@ -229,8 +205,7 @@ references.
 
 - `read-and-summarize-pzs-spatial-boards` — parse, verify, and summarize existing
   `.pzs` boards.
-- `POST /api/pzs/build` — server builder behind the chat **Download .pzs** button.
-- `src/pzs_builder.py` — shared builder used by the fence endpoint,
-  `make_library_file` fallback, and the optional local CLI.
+- `src/pzs_builder.py` — shared builder used by `make_library_file` spec mode and
+  the optional local CLI.
 - `data/personal_docs/pzs_parser.py` — the reviewed structural parser and
   clustering helper for local use.
