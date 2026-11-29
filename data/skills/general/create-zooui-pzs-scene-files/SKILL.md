@@ -204,6 +204,13 @@ outline is malformed, has blocking overlap, or has warnings under `--strict`.
 Use `--json` for a machine-readable report and `--pzs` to print the generated
 PZS to stdout.
 
+`lines=N` on an item means the line wraps to N visual lines at the current
+width/size. If headings wrap too much, widen the column, reduce the font size,
+or use fewer columns. A board taller than 1280×720 is valid: content below or
+to the right of the saved frame is reachable by panning/zooming. The inspector
+only flags text that is entirely above/left of the canvas or actually overlaps;
+positive overflow is normal for a tall board.
+
 The build script prints a header/camera/object summary and the builder's
 warnings. It refuses overlapping text by default and suggests concrete `x`/`y`
 adjustments in **spec paths** such as `objects[0].items[1]`.

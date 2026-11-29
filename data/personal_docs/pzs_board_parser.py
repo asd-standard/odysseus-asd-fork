@@ -82,6 +82,8 @@ def _format_item(item: Dict[str, Any]) -> str:
         bits.append(f"x={item['x']:g}")
     if item.get("y") is not None:
         bits.append(f"y={item['y']:g}")
+    if item.get("line_count", 1) > 1:
+        bits.append(f"lines={item['line_count']}")
     if item.get("advance_px") is not None:
         bits.append(f"advance={item['advance_px']:g}")
     if item.get("attrs"):

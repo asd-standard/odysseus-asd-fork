@@ -145,7 +145,9 @@ def estimate_height(text: str, size_pt: float, line_factor: float) -> float:
     return max(1, len(text.split("\n"))) * size_pt * line_factor
 
 
-def _wrap_text(text: str, size_pt: float, wrap_px: Optional[float], char_factor: float) -> str:
+def _wrap_text(
+    text: str, size_pt: float, wrap_px: Optional[float], char_factor: float
+) -> str:
     """Wrap paragraphs so each line fits ``wrap_px`` in ZooUI's estimate.
 
     Explicit newlines are preserved.  Runs of spaces collapse to one.  A single
@@ -234,8 +236,12 @@ def _resolve_settings(spec: Dict[str, Any], canvas_w: float, margin: float) -> S
         raw.get("line_height_factor", DEFAULT_LINE_HEIGHT_FACTOR),
         "defaults.line_height_factor",
     )
-    char_factor = _as_float(raw.get("char_width_factor", 0.65), "defaults.char_width_factor")
-    spacing_px = _as_float(raw.get("spacing_px", DEFAULT_SPACING_PX), "defaults.spacing_px")
+    char_factor = _as_float(
+        raw.get("char_width_factor", 0.65), "defaults.char_width_factor"
+    )
+    spacing_px = _as_float(
+        raw.get("spacing_px", DEFAULT_SPACING_PX), "defaults.spacing_px"
+    )
     if line_factor <= 0 or char_factor <= 0:
         raise SpecError("defaults.line_height_factor and char_width_factor must be > 0")
     if spacing_px < 0:
@@ -267,7 +273,9 @@ def _header(scene_zoom: float, origin: Tuple[float, float], home: Any) -> str:
             home_zoom, home_origin = scene_zoom, origin
         elif isinstance(home, dict):
             home_zoom = _as_float(home.get("zoom", scene_zoom), "scene.home.zoom")
-            home_origin = _as_pair(home.get("origin", list(origin)), "scene.home.origin")
+            home_origin = _as_pair(
+                home.get("origin", list(origin)), "scene.home.origin"
+            )
         else:
             raise SpecError("scene.home: expected true, false, or {zoom, origin}")
         fields.extend([fmt(home_zoom), fmt(home_origin[0]), fmt(home_origin[1])])
@@ -292,10 +300,14 @@ def _walk(obj: Any, ctx: Context, path: str) -> Tuple[List[str], float]:
     return _emit_text(obj, ctx, path)
 
 
-def _walk_column(obj: Dict[str, Any], ctx: Context, path: str) -> Tuple[List[str], float]:
+def _walk_column(
+    obj: Dict[str, Any], ctx: Context, path: str
+) -> Tuple[List[str], float]:
     x = _as_float(obj.get("x", 0.0), f"{path}.x")
     y = _as_float(obj.get("y", 0.0), f"{path}.y")
-    spacing = _as_float(obj.get("spacing_px", ctx.settings.spacing_px), f"{path}.spacing_px")
+    spacing = _as_float(
+        obj.get("spacing_px", ctx.settings.spacing_px), f"{path}.spacing_px"
+    )
     if spacing < 0:
         raise SpecError(f"{path}.spacing_px: must be >= 0")
 
@@ -355,7 +367,7 @@ def _emit_text(obj: Dict[str, Any], ctx: Context, path: str) -> Tuple[List[str],
     per_char = size_pt * ctx.settings.char_factor
     if wrap_px is not None and per_char > 0:
         max_chars = int(wrap_px / per_char) - VIEWER_WIDTH_PADDING_CHARS
-        if max_chars < 10:
+        if max_chars < 4:
             ctx.warnings.append(
                 f"{path}: wrap_px={wrap_px:g} leaves only {max_chars} characters per line"
             )
@@ -419,15 +431,11 @@ def _emit_text(obj: Dict[str, Any], ctx: Context, path: str) -> Tuple[List[str],
             f"{path}: estimated width {estimated_width:.0f}px is close to the "
             f"{ctx.canvas_w:.0f}px limit"
         )
-    if (
-        screen_x + estimated_width < 0
-        or screen_x > ctx.canvas_w
-        or screen_y + estimated_height < 0
-        or screen_y > ctx.canvas_h
-    ):
+    if screen_x + estimated_width < 0 or screen_y + estimated_height < 0:
         ctx.warnings.append(
             f"{path}: estimated box ({screen_x:.0f}, {screen_y:.0f}, "
-            f"{estimated_width:.0f}x{estimated_height:.0f}) is outside the canvas"
+            f"{estimated_width:.0f}x{estimated_height:.0f}) is entirely above/left "
+            "of the canvas; panning may be required"
         )
 
     ctx.boxes.append(
@@ -555,7 +563,9 @@ def _resolve_compact_styles(raw: Any) -> Dict[str, Dict[str, Any]]:
                 raise SpecError(f"styles.{name}.size_pt: must be > 0")
             styles[name]["size_pt"] = size
         if "color" in override:
-            styles[name]["color"] = _normalize_color(override["color"], f"styles.{name}.color")
+            styles[name]["color"] = _normalize_color(
+                override["color"], f"styles.{name}.color"
+            )
     return styles
 
 
@@ -626,7 +636,9 @@ def _parse_outline(
     return items
 
 
-def _stack_height(items: List[Dict[str, Any]], spacing: float, line_factor: float) -> float:
+def _stack_height(
+    items: List[Dict[str, Any]], spacing: float, line_factor: float
+) -> float:
     if not items:
         return 0.0
     total = 0.0
@@ -642,7 +654,9 @@ def _stack_height(items: List[Dict[str, Any]], spacing: float, line_factor: floa
 
 def _expand_compact_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
     if "objects" in spec:
-        raise SpecError("compact spec: use either header/outline/columns or objects, not both")
+        raise SpecError(
+            "compact spec: use either header/outline/columns or objects, not both"
+        )
 
     canvas = spec.get("canvas") or {}
     if not isinstance(canvas, dict):
@@ -677,7 +691,9 @@ def _expand_compact_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
     columns = spec.get("columns")
     if outline_text is not None:
         if header_text is not None or columns is not None:
-            raise SpecError("compact spec: use either outline or header/columns, not both")
+            raise SpecError(
+                "compact spec: use either outline or header/columns, not both"
+            )
         header_text = outline_text
         columns = []
     if header_text is None and columns is None:
@@ -716,7 +732,10 @@ def _expand_compact_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
         if raw_widths is not None:
             if not isinstance(raw_widths, list) or len(raw_widths) != count:
                 raise SpecError("column_widths: expected one width per column")
-            widths = [_as_float(width, f"column_widths[{i}]") for i, width in enumerate(raw_widths)]
+            widths = [
+                _as_float(width, f"column_widths[{i}]")
+                for i, width in enumerate(raw_widths)
+            ]
             if any(width <= 0 for width in widths):
                 raise SpecError("column_widths: each width must be > 0")
         else:
@@ -864,7 +883,10 @@ def _parse_home(raw: Any) -> Any:
         raise SpecError("home: expected true/false or zoom,x,y")
     return {
         "zoom": _as_float(values[0], "home.zoom"),
-        "origin": [_as_float(values[1], "home.origin_x"), _as_float(values[2], "home.origin_y")],
+        "origin": [
+            _as_float(values[1], "home.origin_x"),
+            _as_float(values[2], "home.origin_y"),
+        ],
     }
 
 
@@ -900,7 +922,7 @@ def _parse_attrs(raw: str) -> Dict[str, str]:
             continue
         key, value = token.split("=", 1)
         key = key.strip().lower()
-        value = value.strip().strip('"\'')
+        value = value.strip().strip("\"'")
         if key:
             attrs[key] = value
     return attrs
@@ -923,6 +945,7 @@ def _parse_markdown_items(
     scene_zoom: float,
     line_factor: float,
     paragraph_gap: float,
+    char_factor: float = 0.65,
     start_line: int = 1,
     collect: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
@@ -939,9 +962,9 @@ def _parse_markdown_items(
             raise SpecError(f"line {lineno}: empty text after attributes")
         if items and blank_lines:
             previous = items[-1]
-            previous["_extra_gap"] = previous.get("_extra_gap", 0.0) + min(
-                blank_lines, 2
-            ) * paragraph_gap
+            previous["_extra_gap"] = (
+                previous.get("_extra_gap", 0.0) + min(blank_lines, 2) * paragraph_gap
+            )
         blank_lines = 0
 
         style_name = "body"
@@ -974,7 +997,9 @@ def _parse_markdown_items(
         if size_pt <= 0:
             raise SpecError(f"line {lineno}: size must be > 0")
         if "color" in attrs:
-            color = _normalize_color(attrs["color"], f"line {lineno} color for {text!r}")
+            color = _normalize_color(
+                attrs["color"], f"line {lineno} color for {text!r}"
+            )
         wrap_px = (
             _as_float(attrs["width"], f"line {lineno} width for {text!r}")
             if "width" in attrs
@@ -983,8 +1008,9 @@ def _parse_markdown_items(
         if wrap_px <= 0:
             raise SpecError(f"line {lineno}: width must be > 0")
 
+        wrapped_text = _wrap_text(text, size_pt, wrap_px, char_factor)
         item: Dict[str, Any] = {
-            "text": text,
+            "text": wrapped_text,
             "size_pt": size_pt,
             "color": color,
             "wrap_px": wrap_px,
@@ -1000,9 +1026,7 @@ def _parse_markdown_items(
             elif align == "left":
                 item["x"] = x
             else:
-                raise SpecError(
-                    f"line {lineno}: align must be left, center, or right"
-                )
+                raise SpecError(f"line {lineno}: align must be left, center, or right")
             item["y"] = y
             item["_absolute"] = True
         else:
@@ -1034,6 +1058,7 @@ def _parse_markdown_items(
                     "marker": marker,
                     "style": style_name,
                     "text": text,
+                    "line_count": wrapped_text.count("\n") + 1,
                     "attrs": dict(attrs),
                     "size_pt": size_pt,
                     "color": color,
@@ -1105,7 +1130,9 @@ def parse_markdown_outline(text: str) -> Dict[str, Any]:
     ``build_markdown_outline`` for that.
     """
     front, body, body_start_line = _parse_front_matter(text)
-    scene_zoom = _as_float(front.get("scene_zoom", front.get("zoom", 0.0)), "scene_zoom")
+    scene_zoom = _as_float(
+        front.get("scene_zoom", front.get("zoom", 0.0)), "scene_zoom"
+    )
     origin = _parse_scalar_pair(front.get("origin", "0,0"), "origin")
     canvas_w, canvas_h = _parse_canvas(front.get("canvas", "1280x720"))
     margin = _as_float(front.get("margin", 80.0), "margin")
@@ -1134,7 +1161,9 @@ def parse_markdown_outline(text: str) -> Dict[str, Any]:
     if "default_size" in front:
         styles["body"]["size_pt"] = _as_float(front["default_size"], "default_size")
     if "default_color" in front:
-        styles["body"]["color"] = _normalize_color(front["default_color"], "default_color")
+        styles["body"]["color"] = _normalize_color(
+            front["default_color"], "default_color"
+        )
     if styles["body"]["size_pt"] <= 0:
         raise SpecError("default_size must be > 0")
 
@@ -1151,6 +1180,7 @@ def parse_markdown_outline(text: str) -> Dict[str, Any]:
         scene_zoom,
         line_factor,
         paragraph_gap,
+        char_factor=char_factor,
         start_line=header_block["start_line"],
         collect=header_analysis,
     )
@@ -1198,7 +1228,9 @@ def parse_markdown_outline(text: str) -> Dict[str, Any]:
             raise SpecError("columns: do not fit the canvas")
         default_width = available / count
         widths = [
-            _as_float(block["attrs"].get("width", default_width), f"column {index + 1} width")
+            _as_float(
+                block["attrs"].get("width", default_width), f"column {index + 1} width"
+            )
             for index, block in enumerate(column_blocks)
         ]
         if any(width <= 0 for width in widths):
@@ -1211,7 +1243,9 @@ def parse_markdown_outline(text: str) -> Dict[str, Any]:
             spacing = _as_float(
                 attrs.get("spacing", stack_spacing), f"column {index + 1} spacing"
             )
-            gap_after = _as_float(attrs.get("gap", column_gap), f"column {index + 1} gap")
+            gap_after = _as_float(
+                attrs.get("gap", column_gap), f"column {index + 1} gap"
+            )
             analysis_items: List[Dict[str, Any]] = []
             items = _parse_markdown_items(
                 block["lines"],
@@ -1220,6 +1254,7 @@ def parse_markdown_outline(text: str) -> Dict[str, Any]:
                 scene_zoom,
                 line_factor,
                 paragraph_gap,
+                char_factor=char_factor,
                 start_line=block["start_line"],
                 collect=analysis_items,
             )
@@ -1307,12 +1342,16 @@ def build_markdown_outline(text: str) -> Tuple[str, List[str], Dict[str, Any]]:
     """
     document = parse_markdown_outline(text)
     content, warnings = build_pzs(document["spec"])
-    return content, warnings, {
-        "name": document["name"],
-        "allow_overlap": document["allow_overlap"],
-        "spec": document["spec"],
-        "document": document,
-    }
+    return (
+        content,
+        warnings,
+        {
+            "name": document["name"],
+            "allow_overlap": document["allow_overlap"],
+            "spec": document["spec"],
+            "document": document,
+        },
+    )
 
 
 def parse_header(content: str) -> Tuple[Optional[List[float]], List[str]]:

@@ -82,6 +82,28 @@ def test_parse_markdown_outline_reports_source_lines():
     assert document["blocks"][2]["items"][-1]["absolute"] is True
 
 
+def test_markdown_wrapping_prevents_false_overlaps():
+    text = """---
+canvas: 1280x720
+margin: 45
+default_size: 18
+---
+# Lente storico-biografica sull'insegnante e sulle tradizioni di ricerca
+La professionalità non è un catalogo di competenze da possedere, ma un habitus che si costruisce nell'arco della carriera e si osserva come costruzione del sé e sviluppo nel tempo.
+
+=== x=45 width=295
+> EN: a long caption that needs to wrap in a narrow column and would be underestimated if the raw text were used for the advance
+
+### Next heading
+"""
+    document = parse_markdown_outline(text)
+    assert document["blocks"][0]["items"][0]["line_count"] > 1
+    assert document["blocks"][1]["items"][0]["line_count"] > 1
+
+    _content, warnings, _meta = build_markdown_outline(text)
+    assert not any("overlaps" in warning for warning in warnings), warnings
+
+
 def test_markdown_outline_detects_overlap():
     _content, warnings, _meta = build_markdown_outline(
         "# Title {size=38}\nSubtitle {y=52 size=15}\n"
