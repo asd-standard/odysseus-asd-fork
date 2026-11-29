@@ -22,12 +22,16 @@ text board, use `create-zooui-pzs-scene-files`.
 
 ## Procedure
 
-1. Locate the `.pzs` file. It is plain UTF-8 text, not JSON, XML, or Markdown.
-   Read it with a file/library tool or run the reviewed parser.
-2. Run the parser when possible:
-   `python3 data/personal_docs/pzs_parser.py board.pzs --json`.
-   Use `--verify --strict` for a fast structural check, or
-   `--mode nearest` (default) / `--mode all` for clustering.
+1. Locate and read the board:
+   - **Library document:** `list_library_files`, then
+     `read_library_file name="<board>.pzs"`.
+   - **Chat attachment:** `read_upload` with the upload id. It reads any
+     non-image UTF-8 text file, including `.pzs`.
+   - There is no direct filesystem read tool on this branch. If the user names a
+     path, ask them to attach the file or import it into the Library.
+2. Parse manually using the rules below. The agent cannot run Python on this
+   branch; `data/personal_docs/pzs_parser.py` is an optional local tool for the
+   user.
 3. Parse the header: the first non-blank line has **3 or 6** numeric fields:
    `scene_zoom, origin_x, origin_y` and optionally
    `home_zoom, home_origin_x, home_origin_y`. The header is camera state, **not
@@ -48,14 +52,13 @@ text board, use `create-zooui-pzs-scene-files`.
    - `SVGMediaObject`: `.svg` path, or `embedded:<decoded SVG>` for modified
      SVGs.
    - `WidgetMediaObject`: interactive widget; ignore for text content.
-7. Cluster notes/images around PDF anchors using Euclidean distance in scene
-   coordinates (`sqrt((x1-x2)^2 + (y1-y2)^2)`). The reviewed parser attaches each
-   note/image to its **single nearest** anchor within `--threshold` (default
-   25,000 scene units) and deduplicates repeated text within a cluster.
-   `--mode all` attaches to every anchor within the threshold (the old
-   attach-all behaviour, still deduplicated per cluster).
-8. Name each cluster from the PDF basename (use `--json` for `anchor_path` when
-   two files share a basename).
+7. Cluster manually for small boards, or recommend the user run the local
+   parser for large boards. The parser's `--mode nearest` attaches each
+   note/image to its single nearest PDF anchor within `--threshold` (default
+   25,000 scene units) and deduplicates per cluster; `--mode all` attaches to
+   every anchor within the threshold.
+8. Name each cluster from the PDF basename; use the full `anchor_path` when two
+   files share a basename.
 9. Summarize, filter, or export as requested. If writing a CSV, write it
    directly to the requested folder; do not assume the library indexes `.csv`.
 10. State any assumptions: clustering is a heuristic, and the threshold is
@@ -65,6 +68,13 @@ text board, use `create-zooui-pzs-scene-files`.
 
 - Not Markdown/JSON/XML: a `.pzs` is a whitespace-separated plain-text scene
   save. A Markdown parser will merge or misread records.
+- The agent has **no shell/Python/filesystem tools** on this branch. Do not claim
+  to run `pzs_parser.py`; read the board with `read_library_file` or
+  `read_upload` and parse it manually.
+- Library documents are read with `read_library_file name="<board>.pzs"`; chat
+  attachments with `read_upload`. There is no direct filesystem read tool.
+- Manual URL decoding is error-prone for non-ASCII. For large or non-ASCII
+  boards, ask the user to run the local parser instead.
 - The header is **not** "viewport size". The extra three fields are the home
   point. The viewport is normalized to 1280×720 at save time but is not stored.
 - Both 3-field and 6-field headers occur in real boards. Handle both.
@@ -83,11 +93,11 @@ text board, use `create-zooui-pzs-scene-files`.
 - Duplicate note text can appear at several positions. Deduplicate per cluster
   and keep the nearest copy.
 - The same PDF basename can appear in different folders; use `anchor_path` from
-  `--json` when disambiguating.
+  the local parser's `--json` output when disambiguating.
 
 ## Verification
 
-- `python3 data/personal_docs/pzs_parser.py board.pzs --verify --strict` exits 0.
+- The board text was obtained with `read_library_file` or `read_upload`.
 - Header has 3 or 6 numeric fields; every object line has exactly 5 fields.
 - Per-type counts match the expected corpus table below.
 - Decoded strings read as human text (including `%0A`, `%27`, `%28`, and
@@ -95,6 +105,7 @@ text board, use `create-zooui-pzs-scene-files`.
 - PDF paths and pages decode correctly; paths with `%20` become real spaces.
 - Every note/image within the threshold is assigned to exactly one cluster in
   `nearest` mode.
+- If the user runs the local parser, `--verify --strict` exits 0.
 - The review fixture `08-08-26-Saul-Ref-Art.pzs` reproduces 17 PDF anchors and
   the type counts in the corpus table.
 
@@ -115,9 +126,10 @@ line N: <ClassName> <URL-encoded media_id> <object_zoom> <pos_x> <pos_y>
   six-digit color are structural.
 - No comments. No blank lines. Exactly five object fields.
 
-**Parser usage**
+**Optional local parser (host-only)**
 
-The reviewed parser lives at `data/personal_docs/pzs_parser.py`:
+The agent cannot run Python on this branch. The reviewed parser lives at
+`data/personal_docs/pzs_parser.py` for the user to run directly:
 
 ```bash
 python3 data/personal_docs/pzs_parser.py board.pzs

@@ -273,7 +273,8 @@ corner at the initial 1280 x 720 view. Object zoom `0` means:
 - SVG at intrinsic size,
 - tiled image at roughly 256 px on its larger side.
 
-This is the default produced by `make_pzs.py`.
+This is the default produced by the PZS spec builder (`src/pzs_builder.py`) and
+the local `make_pzs.py` CLI.
 
 ### Font size from a target point size
 
@@ -328,7 +329,7 @@ object_zoom = log2(T / max(intrinsic_width, intrinsic_height)) - scene_zoom
 - Keep the font at 10 pt or larger on screen.
 - Keep the estimated width below the viewport width. At 24 pt that is roughly
   75 characters; the viewer also adds up to seven dashes when measuring.
-- Split long paragraphs with `\n` or let a helper wrap them.
+- Split long paragraphs with `\n` or let the builder wrap them.
 - Remember that the string is hidden, not clipped, when it exceeds the limits.
 
 ## 6. Parsing and clustering
