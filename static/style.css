@@ -4403,6 +4403,23 @@ body.bg-pattern-sparkles {
     pre:hover .run-code { opacity:0.7; }
     pre .run-code:hover { opacity:1; color:var(--hl-function, #61afef); border-color:var(--hl-function, #61afef); }
 
+    /* ZooUI PZS outline: a fixed download button, always visible. */
+    pre.pzs-outline-pre { padding-right: 160px; }
+    pre .pzs-download {
+      position:absolute; right:6px; top:6px;
+      background:var(--bg); color:var(--fg);
+      border:1px solid var(--border); border-radius:6px;
+      height:28px; padding:0 8px; cursor:pointer;
+      opacity:1; transition: color .15s, border-color .15s, background .15s;
+      display:inline-flex; align-items:center; gap:5px;
+      font-size:11px; font-weight:600; white-space:nowrap; z-index:2;
+    }
+    pre .pzs-download:hover { color:var(--accent-primary, var(--red)); border-color:var(--accent-primary, var(--red)); }
+    pre .pzs-download:disabled { opacity:.55; cursor:wait; }
+    pre .pzs-download svg { width:14px; height:14px; }
+    pre.pre-compact .pzs-download { height:20px; top:3px; font-size:10px; padding:0 6px; }
+    pre.pre-compact.pzs-outline-pre { padding-right: 140px; }
+
     /* Compact (single-line) code blocks: slim buttons so the row doesn't
        double the height of a 1-line bash. Copy is text ("Copy" → "✓ Copied"),
        Run and Edit keep their icons but at smaller sizes. Edit swaps to

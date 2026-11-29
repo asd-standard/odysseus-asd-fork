@@ -728,6 +728,10 @@ from routes.document.document_routes import setup_document_routes
 document_router = setup_document_routes(session_manager, upload_handler)
 app.include_router(document_router)
 
+# ZooUI PZS builder for the chat download button
+from routes.pzs_routes import setup_pzs_routes
+app.include_router(setup_pzs_routes())
+
 # Library folders (virtual file-manager hierarchy for documents)
 from routes.document.folder_routes import setup_folder_routes
 app.include_router(setup_folder_routes())
