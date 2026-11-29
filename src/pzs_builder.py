@@ -508,8 +508,10 @@ def _append_overlap_warnings(ctx: Context) -> None:
                     f"increase x of `{right['path']}` by at least {math.ceil(need_x)}px"
                 )
             fixes.append("use a column block")
+            a_label = a["text"].splitlines()[0][:32]
+            b_label = b["text"].splitlines()[0][:32]
             warnings.append(
-                f"{b['path']} overlaps {a['path']} "
+                f"{b['path']} ({b_label!r}) overlaps {a['path']} ({a_label!r}) "
                 f"({overlap_w:.0f}x{overlap_h:.0f}px); " + "; ".join(fixes)
             )
             if len(warnings) >= 10:
@@ -822,6 +824,369 @@ def build_pzs(spec: Dict[str, Any]) -> Tuple[str, List[str]]:
         ctx.warnings.append("objects: the scene contains only a camera header")
 
     return "\n".join(lines) + "\n", ctx.warnings
+
+
+def _parse_scalar_pair(raw: Any, where: str) -> Tuple[float, float]:
+    text = str(raw).strip().strip("[]()")
+    parts = [part for part in re.split(r"[,;\s]+", text) if part]
+    if len(parts) != 2:
+        raise SpecError(f"{where}: expected two values, got {raw!r}")
+    return _as_float(parts[0], f"{where}[0]"), _as_float(parts[1], f"{where}[1]")
+
+
+def _parse_canvas(raw: Any) -> Tuple[float, float]:
+    text = str(raw).strip().strip("[]()").lower().replace("×", "x")
+    parts = [part for part in re.split(r"[x*,;\s]+", text) if part]
+    if len(parts) != 2:
+        raise SpecError(f"canvas: expected WIDTHxHEIGHT, got {raw!r}")
+    return _as_float(parts[0], "canvas.width"), _as_float(parts[1], "canvas.height")
+
+
+def _parse_bool(raw: Any, where: str) -> bool:
+    text = str(raw).strip().lower()
+    if text in ("true", "yes", "1", "on"):
+        return True
+    if text in ("false", "no", "0", "off", ""):
+        return False
+    raise SpecError(f"{where}: expected true or false, got {raw!r}")
+
+
+def _parse_home(raw: Any) -> Any:
+    if raw is None or str(raw).strip() == "":
+        return False
+    text = str(raw).strip()
+    if text.lower() in ("true", "yes", "1", "on"):
+        return True
+    if text.lower() in ("false", "no", "0", "off"):
+        return False
+    values = [part for part in re.split(r"[,;\s]+", text.strip("[]()")) if part]
+    if len(values) != 3:
+        raise SpecError("home: expected true/false or zoom,x,y")
+    return {
+        "zoom": _as_float(values[0], "home.zoom"),
+        "origin": [_as_float(values[1], "home.origin_x"), _as_float(values[2], "home.origin_y")],
+    }
+
+
+def _parse_front_matter(text: str) -> Tuple[Dict[str, str], str]:
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}, text
+    front: Dict[str, str] = {}
+    end = None
+    for index in range(1, len(lines)):
+        stripped = lines[index].strip()
+        if stripped == "---":
+            end = index
+            break
+        if not stripped or stripped.startswith("#"):
+            continue
+        key, sep, value = stripped.partition(":")
+        if not sep:
+            raise SpecError(f"front matter line {index + 1}: expected key: value")
+        front[key.strip().lower()] = value.strip()
+    if end is None:
+        raise SpecError("front matter: missing closing ---")
+    return front, "\n".join(lines[end + 1 :])
+
+
+def _parse_attrs(raw: str) -> Dict[str, str]:
+    text = raw.strip()
+    if text.startswith("{") and text.endswith("}"):
+        text = text[1:-1].strip()
+    attrs: Dict[str, str] = {}
+    for token in text.split():
+        if "=" not in token:
+            continue
+        key, value = token.split("=", 1)
+        key = key.strip().lower()
+        value = value.strip().strip('"\'')
+        if key:
+            attrs[key] = value
+    return attrs
+
+
+def _split_line_attrs(raw_line: str) -> Tuple[str, Dict[str, str]]:
+    line = raw_line.rstrip()
+    if not line.endswith("}"):
+        return line, {}
+    open_index = line.rfind("{")
+    if open_index <= 0:
+        return line, {}
+    return line[:open_index].rstrip(), _parse_attrs(line[open_index + 1 : -1])
+
+
+def _parse_markdown_items(
+    lines: List[str],
+    width: float,
+    styles: Dict[str, Dict[str, Any]],
+    scene_zoom: float,
+    line_factor: float,
+    paragraph_gap: float,
+) -> List[Dict[str, Any]]:
+    items: List[Dict[str, Any]] = []
+    blank_lines = 0
+    for raw_line in lines:
+        stripped = raw_line.strip()
+        if not stripped:
+            blank_lines += 1
+            continue
+        content, attrs = _split_line_attrs(stripped)
+        if not content:
+            raise SpecError("outline: empty text after attributes")
+        if items and blank_lines:
+            previous = items[-1]
+            previous["_extra_gap"] = previous.get("_extra_gap", 0.0) + min(
+                blank_lines, 2
+            ) * paragraph_gap
+        blank_lines = 0
+
+        style_name = "body"
+        text = content
+        for prefix, name in (
+            ("### ", "h3"),
+            ("## ", "h2"),
+            ("# ", "title"),
+            ("- ", "bullet"),
+            ("* ", "bullet"),
+            ("> ", "caption"),
+        ):
+            if text.startswith(prefix):
+                style_name = name
+                text = text[len(prefix) :].strip()
+                break
+        if not text:
+            raise SpecError("outline: empty text after a markup marker")
+
+        style = styles[style_name]
+        size_pt = style["size_pt"]
+        color = style["color"]
+        if "zoom" in attrs:
+            zoom = _as_float(attrs["zoom"], f"zoom for {text!r}")
+            size_pt = BASE_POINTSIZE * math.exp2(scene_zoom + zoom)
+        elif "size" in attrs:
+            size_pt = _as_float(attrs["size"], f"size for {text!r}")
+        if size_pt <= 0:
+            raise SpecError(f"outline item {text!r}: size must be > 0")
+        if "color" in attrs:
+            color = _normalize_color(attrs["color"], f"color for {text!r}")
+        wrap_px = (
+            _as_float(attrs["width"], f"width for {text!r}")
+            if "width" in attrs
+            else width
+        )
+        if wrap_px <= 0:
+            raise SpecError(f"outline item {text!r}: width must be > 0")
+
+        item: Dict[str, Any] = {
+            "text": text,
+            "size_pt": size_pt,
+            "color": color,
+            "wrap_px": wrap_px,
+        }
+        if "x" in attrs and "y" in attrs:
+            x = _as_float(attrs["x"], f"x for {text!r}")
+            y = _as_float(attrs["y"], f"y for {text!r}")
+            align = attrs.get("align", "left").lower()
+            if align == "center":
+                item["center_x"] = x
+            elif align == "right":
+                item["right_x"] = x
+            elif align == "left":
+                item["x"] = x
+            else:
+                raise SpecError(f"outline item {text!r}: align must be left, center, or right")
+            item["y"] = y
+            item["_absolute"] = True
+        else:
+            if "x" in attrs:
+                x = _as_float(attrs["x"], f"x for {text!r}")
+                align = attrs.get("align", "left").lower()
+                if align == "center":
+                    item["center_x"] = x
+                elif align == "right":
+                    item["right_x"] = x
+                elif align == "left":
+                    item["x"] = x
+                else:
+                    raise SpecError(
+                        f"outline item {text!r}: align must be left, center, or right"
+                    )
+            elif "align" in attrs:
+                raise SpecError(f"outline item {text!r}: align requires x on the line")
+            if "y" in attrs:
+                item["y"] = _as_float(attrs["y"], f"y for {text!r}")
+        if "advance" in attrs:
+            item["advance_px"] = _as_float(attrs["advance"], f"advance for {text!r}")
+        items.append(item)
+
+    if not items:
+        return items
+    items[-1].pop("_extra_gap", None)
+    for item in items:
+        extra = item.pop("_extra_gap", 0.0)
+        if extra:
+            base = item.get("advance_px")
+            if base is None:
+                base = estimate_height(item["text"], item["size_pt"], line_factor)
+            item["advance_px"] = _as_float(base, "advance") + extra
+    return items
+
+
+def _split_markdown_blocks(body: str) -> List[Tuple[List[str], Dict[str, str]]]:
+    blocks: List[Tuple[List[str], Dict[str, str]]] = []
+    current: List[str] = []
+    current_attrs: Dict[str, str] = {}
+    for line in body.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("==="):
+            blocks.append((current, current_attrs))
+            current = []
+            current_attrs = _parse_attrs(stripped[3:].strip())
+        else:
+            current.append(line)
+    blocks.append((current, current_attrs))
+    return blocks
+
+
+def build_markdown_outline(text: str) -> Tuple[str, List[str], Dict[str, Any]]:
+    """Build a PZS scene from the Markdown board format.
+
+    Returns ``(pzs_text, warnings, metadata)`` where metadata contains the
+    suggested filename, the ``allow_overlap`` flag, and the expanded spec.
+    """
+    front, body = _parse_front_matter(text)
+    scene_zoom = _as_float(front.get("scene_zoom", front.get("zoom", 0.0)), "scene_zoom")
+    origin = _parse_scalar_pair(front.get("origin", "0,0"), "origin")
+    canvas_w, canvas_h = _parse_canvas(front.get("canvas", "1280x720"))
+    margin = _as_float(front.get("margin", 80.0), "margin")
+    if margin < 0 or canvas_w <= 2 * margin or canvas_h <= 2 * margin:
+        raise SpecError("canvas: margin leaves no drawing area")
+    line_factor = _as_float(
+        front.get("line_height_factor", DEFAULT_LINE_HEIGHT_FACTOR),
+        "line_height_factor",
+    )
+    char_factor = _as_float(front.get("char_width_factor", 0.65), "char_width_factor")
+    if line_factor <= 0 or char_factor <= 0:
+        raise SpecError("line_height_factor and char_width_factor must be > 0")
+    column_gap = _as_float(front.get("column_gap", 20.0), "column_gap")
+    column_spacing = _as_float(front.get("column_spacing", 24.0), "column_spacing")
+    stack_spacing = _as_float(front.get("stack_spacing", 12.0), "stack_spacing")
+    paragraph_gap = _as_float(front.get("paragraph_gap", 8.0), "paragraph_gap")
+    if min(column_gap, column_spacing, stack_spacing, paragraph_gap) < 0:
+        raise SpecError("gaps and spacing must be >= 0")
+    allow_overlap = _parse_bool(front.get("allow_overlap", "false"), "allow_overlap")
+    name = str(front.get("name") or "board.pzs").strip() or "board.pzs"
+    if not name.lower().endswith(".pzs"):
+        name += ".pzs"
+
+    styles = {style_name: dict(style) for style_name, style in COMPACT_STYLES.items()}
+    if "default_size" in front:
+        styles["body"]["size_pt"] = _as_float(front["default_size"], "default_size")
+    if "default_color" in front:
+        styles["body"]["color"] = _normalize_color(front["default_color"], "default_color")
+    if styles["body"]["size_pt"] <= 0:
+        raise SpecError("default_size must be > 0")
+
+    blocks = _split_markdown_blocks(body)
+    header_lines, _header_attrs = blocks[0]
+    column_blocks = blocks[1:]
+    full_width = canvas_w - 2 * margin
+
+    header_items = _parse_markdown_items(
+        header_lines, full_width, styles, scene_zoom, line_factor, paragraph_gap
+    )
+    header_flow: List[Dict[str, Any]] = []
+    header_absolute: List[Dict[str, Any]] = []
+    for item in header_items:
+        if item.pop("_absolute", False):
+            header_absolute.append(item)
+        else:
+            header_flow.append(item)
+    header_height = _stack_height(header_flow, stack_spacing, line_factor)
+    columns_y = margin + (header_height + column_spacing if header_flow else 0.0)
+
+    objects: List[Dict[str, Any]] = []
+    if header_flow:
+        objects.append(
+            {
+                "type": "column",
+                "x": margin,
+                "y": margin,
+                "spacing_px": stack_spacing,
+                "items": header_flow,
+            }
+        )
+    objects.extend(header_absolute)
+
+    count = len(column_blocks)
+    if count:
+        available = canvas_w - 2 * margin - column_gap * (count - 1)
+        if available <= 0:
+            raise SpecError("columns: do not fit the canvas")
+        default_width = available / count
+        widths = [
+            _as_float(attrs.get("width", default_width), f"column {index + 1} width")
+            for index, (_lines, attrs) in enumerate(column_blocks)
+        ]
+        if any(width <= 0 for width in widths):
+            raise SpecError("column width must be > 0")
+        x_cursor = margin
+        for index, (lines, attrs) in enumerate(column_blocks):
+            x = _as_float(attrs.get("x", x_cursor), f"column {index + 1} x")
+            y = _as_float(attrs.get("y", columns_y), f"column {index + 1} y")
+            spacing = _as_float(
+                attrs.get("spacing", stack_spacing), f"column {index + 1} spacing"
+            )
+            gap_after = _as_float(
+                attrs.get("gap", column_gap), f"column {index + 1} gap"
+            )
+            items = _parse_markdown_items(
+                lines, widths[index], styles, scene_zoom, line_factor, paragraph_gap
+            )
+            flow: List[Dict[str, Any]] = []
+            absolute: List[Dict[str, Any]] = []
+            for item in items:
+                if item.pop("_absolute", False):
+                    absolute.append(item)
+                else:
+                    flow.append(item)
+            if flow:
+                objects.append(
+                    {
+                        "type": "column",
+                        "x": x,
+                        "y": y,
+                        "spacing_px": spacing,
+                        "items": flow,
+                    }
+                )
+            objects.extend(absolute)
+            x_cursor = x + widths[index] + gap_after
+
+    if not objects:
+        raise SpecError("empty outline: no text content")
+
+    spec = {
+        "scene": {
+            "zoom": scene_zoom,
+            "origin": [origin[0], origin[1]],
+            "home": _parse_home(front.get("home")),
+        },
+        "canvas": {"width": canvas_w, "height": canvas_h, "margin": margin},
+        "defaults": {
+            "line_height_factor": line_factor,
+            "char_width_factor": char_factor,
+        },
+        "allow_overlap": allow_overlap,
+        "objects": objects,
+    }
+    content, warnings = build_pzs(spec)
+    return content, warnings, {
+        "name": name,
+        "allow_overlap": allow_overlap,
+        "spec": spec,
+    }
 
 
 def parse_header(content: str) -> Tuple[Optional[List[float]], List[str]]:

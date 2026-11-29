@@ -6,6 +6,10 @@ The Odysseus agent has no shell/Python/file tools on this branch, so it uses
 ``make_library_file`` with a ``spec`` object instead; this script is for a user
 running it directly on the host.
 
+For new text boards, prefer the Markdown ``.board.md`` workflow and
+``data/personal_docs/pzs_from_outline.py``. This JSON-spec CLI remains useful for
+advanced ``objects`` layouts and for debugging the builder.
+
 The builder itself lives in ``src/pzs_builder.py`` so the CLI and the agent tool
 share the exact same coordinate, wrapping, and URL-encoding logic.
 

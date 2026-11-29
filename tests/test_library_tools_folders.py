@@ -252,6 +252,20 @@ async def test_make_library_file_key_value_block():
     assert out["document"]["title"] == "notes.md"
 
 
+async def test_make_library_file_board_md_content():
+    out = await _call_make(
+        {
+            "name": "demo.board.md",
+            "content": "---\nname: demo.pzs\n---\n# Title\nBody text\n",
+        }
+    )
+    assert out["exit_code"] == 0, out
+    assert out["document"]["title"] == "demo.board.md"
+    assert out["document"]["language"] == "markdown"
+    assert "pzs_from_outline.py demo.board.md" in out["output"]
+    assert "Do not read it back or recreate it" in out["output"]
+
+
 async def test_make_library_file_pzs_spec_mode():
     spec = {
         "scene": {"zoom": 0, "origin": [0, 0], "home": True},

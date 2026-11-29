@@ -4,6 +4,11 @@ Verified against the ZooUI source on 2026-11-28. This is the shared reference
 for the `create-zooui-pzs-scene-files` and
 `read-and-summarize-pzs-spatial-boards` skills.
 
+> For new boards, prefer the Markdown `.board.md` workflow described in
+> `SKILL.md` and the local `data/personal_docs/pzs_from_outline.py` script. This
+> reference documents the generated PZS format and the advanced `objects` spec
+> form for debugging and precise layouts.
+
 A `.pzs` file is **plain UTF-8 text**, not JSON, XML, or Markdown. ZooUI writes
 tab-separated fields; its loader uses `str.split()` and therefore accepts any
 whitespace. The format is line-oriented and strict: blank lines, missing

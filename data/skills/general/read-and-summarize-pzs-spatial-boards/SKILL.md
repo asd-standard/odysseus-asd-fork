@@ -1,7 +1,7 @@
 ---
 name: read-and-summarize-pzs-spatial-boards
 description: Read, parse, verify, and summarize ZooUI .pzs spatial boards: decode 3/6-field camera headers and 5-field object records, URL-decode string/SVG payloads, and cluster notes around PDF anchors by scene-coordinate proximity.
-version: 2.0.2
+version: 2.0.3
 category: general
 tags: [pzs, zooui, spatial-canvas, parsing, verification, clustering]
 status: published
@@ -136,6 +136,7 @@ python3 data/personal_docs/pzs_parser.py board.pzs
 python3 data/personal_docs/pzs_parser.py board.pzs --threshold 25000 --mode nearest
 python3 data/personal_docs/pzs_parser.py board.pzs --json
 python3 data/personal_docs/pzs_parser.py board.pzs --verify --strict
+python3 data/personal_docs/pzs_parser.py board.pzs --verbose
 ```
 
 - `--mode nearest` (default): attach each note/image to its nearest PDF anchor
@@ -145,6 +146,11 @@ python3 data/personal_docs/pzs_parser.py board.pzs --verify --strict
 - `--json`: machine-readable header, counts, warnings, errors, and clusters
   (including `anchor_path`).
 - `--verify`: validate structure only; `--strict` turns warnings into errors.
+- `--verbose`: detailed layout report with each object's screen position,
+  estimated size, visibility, and pairwise overlap warnings with concrete
+  `objects[i]` fixes. Use `--canvas WIDTHxHEIGHT` if the viewport is not
+  1280×720. This is the report to paste back to the agent when a `.board.md`
+  conversion looks wrong.
 
 The parser accepts both 3- and 6-field headers, unquotes all payloads, reports
 malformed lines instead of silently dropping them, and understands
@@ -195,5 +201,7 @@ derivation, media-ID rules, visibility thresholds, and source references.
 
 **See also**
 
-- `create-zooui-pzs-scene-files` — generate a new text-only `.pzs` board.
-- `data/personal_docs/pzs_parser.py` — reviewed parser, verifier, and clusterer.
+- `create-zooui-pzs-scene-files` — generate a new text-only `.pzs` board via a
+  Markdown `.board.md` outline and the local build script.
+- `data/personal_docs/pzs_parser.py` — reviewed parser, verifier, clusterer, and
+  verbose layout/overlap report.

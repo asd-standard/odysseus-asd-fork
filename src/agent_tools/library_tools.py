@@ -655,8 +655,16 @@ class MakeLibraryFileTool:
         )
         output = (
             f"File saved to the library as document `{name}` in {destination} "
-            f"(id: {doc_id}). Use list_library_files to verify."
+            f"(id: {doc_id})."
         )
+        if name.lower().endswith(".board.md"):
+            output += (
+                " Next: export it from the Library and run "
+                f"`python3 data/personal_docs/pzs_from_outline.py {name}` "
+                "locally to build the .pzs. Do not read it back or recreate it."
+            )
+        else:
+            output += " Use list_library_files to verify."
         if spec is not None:
             object_count = sum(1 for line in body.splitlines()[1:] if line.strip())
             output += f" Generated {object_count} PZS object(s) from spec."

@@ -1,9 +1,9 @@
 ---
 name: create-zooui-pzs-scene-files
-description: Create ZooUI .pzs text-scene files from a JSON layout spec, with correct 3/6-field camera headers, URL-encoded StringMediaObject records, screen-to-world coordinates, and visibility checks.
-version: 1.2.0
+description: Create a Markdown `.board.md` outline in the Library, then convert it locally to a ZooUI `.pzs` scene with pzs_from_outline.py. Covers front matter, `===` columns, per-line spatial/style directives, camera settings, and the local validation/feedback loop.
+version: 2.0.0
 category: general
-tags: [zooui, pzs, scene-authoring, coordinates, text-board]
+tags: [zooui, pzs, scene-authoring, markdown, coordinates, text-board]
 status: published
 confidence: 0.9
 source: taught
@@ -16,196 +16,291 @@ created: "2026-11-28T17:01:32Z"
 Use when the user asks you to create, generate, author, design, or fix a ZooUI
 scene/board/spatial canvas saved as a `.pzs` file, especially a text-only board,
 zoomable notes, or a mind-map-like layout that the user will open with ZooUI
-(File → Open Scene). For reading, parsing, verifying, or summarizing an existing
-`.pzs`, use `read-and-summarize-pzs-spatial-boards` instead.
+(File → Open Scene).
 
-## Procedure
+For reading, parsing, verifying, or summarizing an existing `.pzs`, use
+`read-and-summarize-pzs-spatial-boards` instead.
 
-1. Load the full skill with `manage_skills action="view"`. Load
-   `reference/zooui-pzs-format.md` only for the advanced object form, custom
-   coordinates, or debugging — not for a normal text board.
+## Primary workflow: one Markdown file, one tool call
+
+The agent writes **one** `<slug>.board.md` document and stops. The user exports
+it and runs a local script that converts it to `<slug>.pzs` using the same shared
+builder as the server. This avoids the old chat-fence/endpoint round trips and
+keeps the agent's token cost to a single `make_library_file` call.
+
+1. Load the full skill with `manage_skills action="view"`. Do **not** load the
+   15 KB format reference for a normal text board.
 2. Design the content, not the coordinates. Prefer one to three columns. The
-   server stacks, wraps, and positions everything; do not compute `x`/`y`.
-3. Create the Library document with the compact outline mode:
+   local builder stacks, wraps, and positions everything; do not compute world
+   coordinates by hand.
+3. Create exactly one Library document:
 
    ```make_library_file
-   {"name": "<slug>.pzs", "spec": {"header": "# Title\nSubtitle\n\nIntro paragraph...", "columns": ["## Column 1\n- item\n- item", "## Column 2\n- item\n- item", "## Column 3\n- item\n- item"], "column_gap": 20}}
+   {"name": "<slug>.board.md", "content": "---\nname: <slug>.pzs\n---\n# Title\nSubtitle\n\n=== x=45 width=400\n## Column 1\n- item\n- item\n\n=== x=465 width=400\n## Column 2\n- item\n"}
    ```
 
-   `header` is full-width at the top; `columns` are side-by-side with equal
-   widths. Use `outline` instead of `header`/`columns` for a single column.
-   Markup: `#` title, `##` heading, `###` subheading, `-`/`*` bullet, `>`
-   caption, plain line body. Optional `column_widths`, `styles`, and
-   `allow_overlap`.
-4. Omit `folder` so the document lands in Unfiled without an approval card. Use
-   a folder only if the user asks; creating outside Unfiled triggers a human
-   approval.
-5. Verify the document:
-   `list_library_files`, then `read_library_file name="<slug>.pzs"`. Check that
-   the header has 3 or 6 numeric fields and every object line has exactly five
-   whitespace-separated fields.
-6. Tell the user how to get the file: Library → select `<slug>.pzs` → **Export**
-   → open the downloaded file with ZooUI → File → Open Scene. The exported file
-   keeps the `.pzs` extension. If an older build produces `<slug>.pzs.txt`, use
-   the multi-select/zip Export or rename it.
-7. Do not claim to have written a filesystem path, run Python, or run
-   `make_pzs.py`. The Odysseus agent has no shell/Python/filesystem tools on
-   this branch.
-8. Use the advanced `objects` form only when the user needs pixel-precise
-   placement; it is token-heavy. See the reference for that form.
+   - `content` is the whole Markdown outline. Use `\n` escapes so the tool
+     receives valid JSON; do not paste literal newlines inside the JSON string.
+   - Do **not** use `spec` for this workflow. `spec` is only the optional
+     Library-stored fallback described below.
+   - Omit `folder` so the document lands in Unfiled without an approval card.
+     Use a folder only if the user asks; creating outside Unfiled triggers a
+     human approval.
+   - Use a lower-case slug: `<slug>.board.md`.
+
+4. **Stop after the call.** Do not read the document back, delete/recreate it,
+   or make follow-up tool calls to "verify" it. Tell the user:
+
+   > Export `<slug>.board.md` from the Library, then run:
+   > `python3 data/personal_docs/pzs_from_outline.py <slug>.board.md`
+   > This writes `<slug>.pzs` next to the exported file. Open that in ZooUI →
+   > File → Open Scene.
+
+   The agent cannot run Python or touch the filesystem on this branch. Do not
+   claim it did.
+
+5. If the user comes back with script output, fix the Markdown and create a
+   revised file (`<slug>-v2.board.md`) in one call. Do not loop over the same
+   document.
+
+## Board Markdown format
+
+The intermediate file is Markdown-like, but it is **not** rendered as normal
+Markdown. The local builder reads it as a compact layout script.
+
+### Optional front matter
+
+The first line must be exactly `---` and the closing line exactly `---`:
+
+```markdown
+---
+name: starter-board.pzs
+scene_zoom: 0
+origin: 0, 0
+home: true
+canvas: 1280x720
+margin: 80
+default_color: d0d0d0
+default_size: 20
+column_gap: 20
+column_spacing: 24
+stack_spacing: 12
+paragraph_gap: 8
+allow_overlap: false
+---
+```
+
+| Key | Meaning | Default |
+|---|---|---|
+| `name` | Suggested output name (the CLI's `-o` / input name wins) | `board.pzs` |
+| `scene_zoom` | Saved camera zoom (log2 scale) | `0` |
+| `origin` | Camera origin `x, y` in world units | `0, 0` |
+| `home` | `true` (same camera), `false`, or `zoom, x, y` | `false` |
+| `canvas` | Reference viewport `WIDTHxHEIGHT` | `1280x720` |
+| `margin` | Left/right/top content margin | `80` |
+| `default_color` | Body text hex colour (6 hex digits) | `d0d0d0` |
+| `default_size` | Body text size in points | `20` |
+| `column_gap` | Space between equal-width columns | `20` |
+| `column_spacing` | Space between the header and the columns | `24` |
+| `stack_spacing` | Space between stacked lines in a block | `12` |
+| `paragraph_gap` | Extra gap for a blank line | `8` |
+| `allow_overlap` | Allow intentional overlapping text | `false` |
+
+`x` and `y` in the body are **screen coordinates** in the saved 1280×720
+reference frame (top-left is `0,0`). `origin` shifts the world coordinate system;
+it does not move the rendered text. The builder converts screen coordinates to
+the `pos_x, pos_y` world coordinates stored in the `.pzs`.
+
+### Blocks and columns
+
+- The text before the first `===` is the full-width header.
+- Every `===` starts a new column block. The first block after `===` is the
+  leftmost column.
+- `=== x=45 width=400` or `=== {x=45 width=400}` sets the column's left edge and
+  wrap width. Omit both to get equal-width columns.
+- Column attributes: `x`, `width`, `y`, `spacing` (stack spacing), `gap`
+  (space after this column before the next default-positioned column).
+- A column's `y` defaults to just below the header. Override it for a staggered
+  layout.
+
+### Line markup
+
+| Prefix | Style | Default size / colour |
+|---|---|---|
+| `# ` | Title | 56 pt / `ffffff` |
+| `## ` | Heading | 28 pt / `ffd166` |
+| `### ` | Subheading | 22 pt / `d0d0d0` |
+| `- ` or `* ` | Bullet | 18 pt / `d0d0d0` |
+| `> ` | Caption | 16 pt / `9a9a9a` |
+| none | Body | `default_size` / `default_color` |
+
+A blank line adds a small paragraph gap. The builder wraps long lines to the
+column width. Markdown emphasis (`**bold**`, `*italic*`, links) is **not**
+interpreted; it appears literally. Do not use `===` inside text.
+
+### Per-line directives
+
+Put an optional `{...}` block at the end of a line. Keys are separated by
+spaces; values must not contain spaces.
+
+```markdown
+# Title {size=56 color=#ffffff}
+Subtitle {size=24 color=#d0d0d0}
+- item {size=18 color=#bbbbbb}
+Floating note {x=700 y=100 size=24 color=#ff0000 align=center}
+Nudged line {x=120}
+```
+
+| Key | Effect |
+|---|---|
+| `size` | Font size in points; overrides the line style |
+| `zoom` | Object zoom; **overrides `size`**. `size = 24 * 2^(scene_zoom + zoom)` |
+| `color` | Six hex digits, with or without `#` |
+| `width` | Wrap width in pixels; defaults to the column width |
+| `x`, `y` | Screen position. **Both** → absolute top-level object (not part of column flow). **Only one** → that coordinate override stays in the column flow. |
+| `align` | `left`, `center`, or `right`. Requires `x`; `center`/`right` use `x` as the anchor. |
+| `advance` | Explicit vertical advance in the column, in pixels |
+
+For an intentional free canvas, use `x` and `y` on the line. For normal content,
+omit both and let the column stack it.
+
+## Local build and feedback loop
+
+The user runs this from the Odysseus repo root:
+
+```bash
+# Default output: strip .board.md -> <slug>.pzs
+python3 data/personal_docs/pzs_from_outline.py <slug>.board.md
+
+# Explicit output, overwrite, validate only
+python3 data/personal_docs/pzs_from_outline.py <slug>.board.md -o <slug>.pzs --force
+python3 data/personal_docs/pzs_from_outline.py <slug>.board.md --check --strict
+
+# Allow intentional layered text
+python3 data/personal_docs/pzs_from_outline.py <slug>.board.md --allow-overlap
+```
+
+The build script prints a header/camera/object summary and the builder's
+warnings. It refuses overlapping text by default and suggests concrete `x`/`y`
+adjustments in **spec paths** such as `objects[0].items[1]`.
+
+For a detailed report of the generated PZS (actual object indices, screen
+positions, estimated boxes, visibility, and pairwise overlaps):
+
+```bash
+python3 data/personal_docs/pzs_parser.py <slug>.pzs --verbose
+```
+
+Feed that output back to the agent, not just "it failed". The agent should map
+the reported `objects[i]` / column line back to the Markdown and make the
+suggested spacing or position change. If the viewport is not 1280×720, add
+`--canvas WIDTHxHEIGHT` to the verbose command.
+
+The parser is also available for structural checks:
+
+```bash
+python3 data/personal_docs/pzs_parser.py <slug>.pzs --verify --strict
+python3 data/personal_docs/pzs_parser.py <slug>.pzs --json
+```
+
+## Optional fallback: Library-stored `.pzs` spec
+
+Only use this when the user explicitly wants a `.pzs` stored directly in the
+Library without the local conversion step. Name it `<slug>.pzs` and pass `spec`
+instead of `content`. The server uses the same builder and rejects overlaps
+unless `allow_overlap` is true. This path stores PZS directly but loses the
+easy-to-edit Markdown intermediate file; the primary workflow above is
+preferred.
+
+```make_library_file
+{"name": "starter-board.pzs", "spec": {"header": "# Title\nSubtitle\n\nIntro...", "columns": ["## Column 1\n- item\n- item", "## Column 2\n- item\n- item"], "column_gap": 20}}
+```
+
+The compact spec accepts `header`, `columns`, `outline`, `column_gap`,
+`column_widths`, `styles`, and `allow_overlap`. The advanced `objects` form is
+token-heavy; use it only for pixel-precise layouts and read
+`reference/zooui-pzs-format.md` first.
 
 ## Pitfalls
 
-- Prefer the compact `header`/`columns` outline. It is far cheaper in tokens
-  than the full object graph and lets the server handle stacking and wrapping.
-- Do not load the 15 KB format reference for a normal text board. Load it only
-  for the advanced `objects` form, custom coordinates, or debugging.
-- This spec mode is **text-only**. It emits only `StringMediaObject`; do not use
-  it for images, SVG, or PDF unless you deliberately extend the builder.
+- **One call, then stop.** Do not read the `.board.md` back, do not delete and
+  recreate it, and do not loop. The user converts and reports errors.
+- Use `content`, not `spec`, for the primary `.board.md` workflow. `spec` mode
+  only accepts a `.pzs` filename.
+- The JSON `content` string must use `\n` escapes. Literal newlines inside a
+  JSON string make the tool call invalid.
 - The agent has **no shell/Python/filesystem tools** on this branch. Do not
-  promise to run `make_pzs.py`, execute Python, or write a filesystem path.
-- `make_library_file` creates a SQLite Library document, not a file on disk. The
-  user must Export it from the Library to get a real `.pzs`.
-- `make_library_file` always creates a new document. If you regenerate a board
-  with the same name, delete the previous copy with
-  `manage_documents action=delete`, or use a new filename.
-- Spec mode requires a filename ending in `.pzs`. Provide either `content` or
-  `spec`, never both.
-- Single-document Export preserves an existing `.pzs` extension after the export
-  fix. On an older build it may append `.txt`; use multi-select/zip Export or
-  rename it.
-- If you hand-edit a PZS, encode spaces as `%20`, newlines as `%0A`, and `%` as
-  `%25`; `+` is a literal plus, not a space.
-- The header is **camera state**, not viewport size. Three fields are
-  `scene_zoom, origin_x, origin_y`; six fields add the home point
-  `home_zoom, home_origin_x, home_origin_y`.
-- The on-screen font size is `24 * 2**(scene_zoom + object_zoom)`. Object zoom
-  alone is not the scale.
+  promise to run `pzs_from_outline.py`, execute Python, or write a filesystem
+  path. The user runs it.
+- Omit `folder` for Unfiled. Creating in a real folder needs human approval.
+- `make_library_file` always creates a new document. On a revision, create
+  `<slug>-v2.board.md`; do not delete/recreate in a loop.
+- The `.board.md` is **not** normal Markdown. `#`/`##`/`-`/`>` are ZooUI styles;
+  bold/italic/links are literal. Do not put `===` inside a text line.
+- Front matter delimiters are exactly `---` at the start and a closing `---`
+  line. Do not use `...`.
+- Attribute values cannot contain spaces. Put the `{...}` block at the very end
+  of the line; a line ending in a literal `}` can be mistaken for directives.
+- `x`/`y` are screen pixels in the saved 1280×720 frame, not world coordinates.
+  Use both for absolute placement; use only one for an in-flow nudge.
+- The builder rejects overlapping text unless `allow_overlap: true` is in the
+  front matter or the user passes `--allow-overlap`. Do not enable it just to
+  silence a real collision; fix the spacing or use columns.
 - ZooUI hides strings that are too wide or too tall for the viewport. At
-  1280×720, keep the estimated width under 1280px and the font above ~10pt.
-- Do not stack text with manual `y` increments smaller than `~2 * size_pt + 8`.
-  Real line height is about 1.8× the point size, and multi-line text multiplies
-  it. Use `column` blocks instead of hand-computed `y` values.
-- The builder reports overlap warnings with concrete `x`/`y` adjustments. Fix
-  those before finalizing; switch to a `column` block when possible. The tool
-  rejects overlapping boards unless `spec.allow_overlap` is set to `true` for
-  intentional layering.
+  1280×720 keep the estimated width under 1280 px and the font above ~10 pt.
 - There is no z-index. Render order is by on-screen area (`smaller_on_top` by
-  default), not by file order.
+  default), not file order.
 - The opening animation starts 5 zoom levels out and moves to the saved camera.
-  Content outside the saved 1280×720 frame may require panning.
+  Content outside the saved frame may require panning.
 - Font metrics differ slightly by platform. The builder estimates them; confirm
   visually in ZooUI.
-- The agent cannot run the structural parser. Verify with `read_library_file`
-  and manual inspection; the user can run `data/personal_docs/pzs_parser.py`
-  locally if needed.
-- For very large boards or non-ASCII text, recommend the optional local helper
-  `scripts/make_pzs.py` rather than hand-writing encoded records.
 
 ## Verification
 
-- `make_library_file` returns `exit_code: 0` and a document id.
-- `list_library_files` shows `<slug>.pzs`, and
-  `read_library_file name="<slug>.pzs"` returns the generated text.
-- The header has 3 or 6 numeric fields; every object line has exactly 5
-  whitespace-separated fields.
-- The tool output has no overlap warnings. If it does, apply the suggested
-  `x`/`y` adjustment or switch to a `column` block, then regenerate.
-- Each `StringMediaObject` media ID starts with `string:`, has six hex color
-  digits, and URL-decodes to readable text.
-- The user exports the document from the Library and opens it in ZooUI. Confirm
-  the text is visible, not clipped, and not overlapping. If text is missing,
-  check `size_pt`, the estimated width, and `scene.zoom`.
-- The agent cannot run the parser. If deeper validation is needed, ask the user
-  to run `python3 data/personal_docs/pzs_parser.py <file>.pzs --verify --strict`
-  on the exported file.
+The agent's verification is limited to the single `make_library_file` result:
+
+- It returns `exit_code: 0` and a document id for `<slug>.board.md`.
+- The filename ends in `.board.md`; the content starts with the optional front
+  matter or a markup line.
+- Stop there and give the user the conversion command.
+
+The user/script verifies the actual scene:
+
+- `pzs_from_outline.py` exits 0 and writes `<slug>.pzs`.
+- `pzs_parser.py <slug>.pzs --verify --strict` reports no warnings/errors.
+- `pzs_parser.py <slug>.pzs --verbose` shows `visible=True`, no `overlap
+  warnings`, and sensible `screen`/`pt`/`est` values.
+- Opening the file in ZooUI shows readable text with no clipping or collisions.
+
+## Worked example
+
+Create the board:
+
+```make_library_file
+{"name": "starter-board.board.md", "content": "---\nname: starter-board.pzs\nscene_zoom: 0\norigin: 0, 0\nhome: true\ncanvas: 1280x720\nmargin: 80\ndefault_color: d0d0d0\ndefault_size: 20\n---\n# ZooUI Text Board {size=56 color=#ffffff}\nA generated text-only scene\n\n=== x=45 width=400\n## Left column {color=#ffd166}\n- First point\n- Second point\n\n=== x=465 width=400\n## Right column {color=#ffd166}\n> A caption\n- Another point\n"}
+```
+
+Then stop and tell the user:
+
+```bash
+python3 data/personal_docs/pzs_from_outline.py starter-board.board.md
+python3 data/personal_docs/pzs_parser.py starter-board.pzs --verbose
+```
+
+The output starts with a 6-field camera header (`scene_zoom origin_x origin_y
+home_zoom home_origin_x home_origin_y`), then one `StringMediaObject` line per
+visible text item with five whitespace-separated fields. The script computes
+object zoom from the requested point size and handles URL encoding.
 
 ## Reference
 
-**Compact outline mode (preferred)**
-
-```make_library_file
-{"name": "starter-board.pzs", "spec": {"header": "# Title\nSubtitle\n\nIntro paragraph...", "columns": ["## Column 1\n- item\n- item", "## Column 2\n- item\n- item"], "column_gap": 20}}
-```
-
-- `header`: full-width markdown-ish block at the top.
-- `columns`: array of markdown-ish strings, placed side-by-side with equal widths.
-- `outline`: single-column shortcut; use instead of `header`/`columns`.
-- Markup: `#` title, `##` heading, `###` subheading, `-`/`*` bullet, `>` caption,
-  plain line body. Blank lines add a small paragraph gap.
-- Optional: `column_gap` (default 20), `column_widths` (one width per column),
-  `styles` (override `title`/`h2`/`h3`/`bullet`/`caption`/`body` size/color), and
-  `allow_overlap` (default false).
-- `scene`/`canvas`/`defaults` are optional; the defaults are a 1280×720 canvas
-  with an 80px margin. The server wraps each line to its column width and
-  stacks items with safe spacing.
-- Overlapping text boxes are rejected unless `allow_overlap` is true.
-
-**Advanced object mode**
-
-Use `objects` only for pixel-precise layouts. It uses `scene`, `canvas`,
-`defaults`, and `objects` with `text`/`column` items (`x`, `y`, `pos`,
-`size_pt`, `color`, `wrap_px`, `center_x`/`right_x`, `allow_overlap`). See
-`reference/zooui-pzs-format.md`. It is token-heavy; do not use it for a normal
-board.
-
-**Optional local helper (host-only)**
-
-The agent cannot run this on the current branch. The user can run it from the
-repo when they want a real file directly or need to debug a spec:
-
-```bash
-python3 data/skills/general/create-zooui-pzs-scene-files/scripts/make_pzs.py \
-  spec.json out.pzs --strict --force
-python3 data/skills/general/create-zooui-pzs-scene-files/scripts/make_pzs.py \
-  spec.json out.pzs --check
-```
-
-The CLI and the server import the same builder (`src/pzs_builder.py`), so the
-output is identical. The bundled `scripts/demo_outline_spec.json` is a compact
-header + columns example.
-
-**Worked example**
-
-Spec:
-
-```json
-{"name": "starter-board.pzs", "spec": {"outline": "# ZooUI Text Board\nA generated text-only scene"}}
-```
-
-Create the Library document:
-
-```make_library_file
-{"name": "starter-board.pzs", "spec": {"outline": "# ZooUI Text Board\nA generated text-only scene"}}
-```
-
-The stored document content starts with:
-
-```
-0	0	0	0	0	0
-StringMediaObject	string:ffffff:ZooUI%20Text%20Board	1.22239242134	80	80
-StringMediaObject	string:d0d0d0:A%20generated%20text-only%20scene	0	80	201.2
-```
-
-`1.22239242134 = log2(56/24)`, so the first string renders at 56pt on screen.
-The `outline` form is a single full-width column: the title starts at the
-default margin (`80`) and the body is placed at `201.2`, computed from the
-title's line height plus stack spacing.
-
-Verify with `read_library_file name="starter-board.pzs"`, then Export it from
-the Library and open the downloaded file in ZooUI.
-
-**Full reference**
-
-Read `reference/zooui-pzs-format.md` for the complete format, media-ID rules,
-coordinate derivation, visibility thresholds, verified test corpus, and source
-references.
-
-**See also**
-
-- `read-and-summarize-pzs-spatial-boards` — parse, verify, and summarize existing
-  `.pzs` boards.
-- `src/pzs_builder.py` — shared builder used by `make_library_file` spec mode and
-  the optional local CLI.
-- `data/personal_docs/pzs_parser.py` — the reviewed structural parser and
-  clustering helper for local use.
+- `reference/zooui-pzs-format.md` — complete PZS file format, media-ID rules,
+  coordinate derivation, visibility thresholds, and source references. Load it
+  only for advanced `objects` layouts or debugging.
+- `data/personal_docs/pzs_from_outline.py` — local Markdown → PZS build script.
+- `data/personal_docs/pzs_parser.py` — local structural parser, verifier,
+  clusterer, and `--verbose` layout/overlap report.
+- `src/pzs_builder.py` — shared builder used by the local script and the
+  optional `make_library_file` spec mode.
+- `read-and-summarize-pzs-spatial-boards` — parse, verify, and summarize
+  existing `.pzs` boards.

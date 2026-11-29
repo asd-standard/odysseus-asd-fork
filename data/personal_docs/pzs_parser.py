@@ -25,6 +25,7 @@ Usage:
     python3 pzs_parser.py board.pzs --threshold 25000 --mode nearest --json
     python3 pzs_parser.py board.pzs --verify
     python3 pzs_parser.py board.pzs --verify --strict
+    python3 pzs_parser.py board.pzs --verbose [--canvas 1280x720]
 
 The clustering step is a heuristic, not part of the file format.  By default a
 note/image is attached to the single nearest PDF anchor within ``threshold``
@@ -304,6 +305,210 @@ def _json_groups(groups: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return out
 
 
+def _estimate_width(text: str, size_pt: float, char_factor: float = 0.65) -> float:
+    lines = text.split("\n")
+    longest = max((len(line) for line in lines), default=0)
+    padding = 7 if len(lines) > 1 else 1
+    return (longest + padding) * size_pt * char_factor
+
+
+def _estimate_height(text: str, size_pt: float, line_factor: float = 1.95) -> float:
+    return max(1, len(text.split("\n"))) * size_pt * line_factor
+
+
+def _layout_items(
+    header: Optional[List[float]],
+    objects: List[Dict[str, Any]],
+    canvas_w: float,
+    canvas_h: float,
+) -> List[Dict[str, Any]]:
+    if not header:
+        return []
+    scene_zoom, origin_x, origin_y = header[0], header[1], header[2]
+    items: List[Dict[str, Any]] = []
+    for index, obj in enumerate(objects, 1):
+        screen_x = origin_x + obj["x"] * math.exp2(scene_zoom)
+        screen_y = origin_y + obj["y"] * math.exp2(scene_zoom)
+        item: Dict[str, Any] = {
+            "index": index,
+            "obj": obj,
+            "screen": (screen_x, screen_y),
+            "box": None,
+            "width": None,
+            "height": None,
+            "size_pt": None,
+            "visible": None,
+        }
+        if obj["type"] == "StringMediaObject":
+            size_pt = 24.0 * math.exp2(scene_zoom + obj["zoom"])
+            text = obj.get("text", "")
+            width = _estimate_width(text, size_pt)
+            height = _estimate_height(text, size_pt)
+            visible = not (
+                max(width, height) >= max(canvas_w, canvas_h)
+                or min(width, height) <= min(canvas_w, canvas_h) / 48
+            )
+            item.update(
+                size_pt=size_pt,
+                width=width,
+                height=height,
+                visible=visible,
+                box=(screen_x, screen_y, screen_x + width, screen_y + height),
+            )
+        items.append(item)
+    return items
+
+
+def _layout_overlaps(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    overlaps: List[Dict[str, Any]] = []
+    for left_index in range(len(items)):
+        left = items[left_index]
+        if not left["box"]:
+            continue
+        lx1, ly1, lx2, ly2 = left["box"]
+        for right_index in range(left_index + 1, len(items)):
+            right = items[right_index]
+            if not right["box"]:
+                continue
+            rx1, ry1, rx2, ry2 = right["box"]
+            overlap_w = min(lx2, rx2) - max(lx1, rx1)
+            overlap_h = min(ly2, ry2) - max(ly1, ry1)
+            if overlap_w <= 0.5 or overlap_h <= 0.5:
+                continue
+            if right["screen"][1] >= left["screen"][1]:
+                lower, upper, upper_h = right, left, left["height"]
+            else:
+                lower, upper, upper_h = left, right, right["height"]
+            need_y = (upper["screen"][1] + (upper_h or 0.0) + 4) - lower["screen"][1]
+            if right["screen"][0] >= left["screen"][0]:
+                right_item, left_item, left_w = right, left, left["width"]
+            else:
+                right_item, left_item, left_w = left, right, right["width"]
+            need_x = (left_item["screen"][0] + (left_w or 0.0) + 8) - right_item["screen"][0]
+            overlaps.append(
+                {
+                    "left": left,
+                    "right": right,
+                    "width": overlap_w,
+                    "height": overlap_h,
+                    "need_y": need_y,
+                    "need_x": need_x,
+                    "lower": lower,
+                    "right_item": right_item,
+                }
+            )
+    return overlaps
+
+
+def _object_label(obj: Dict[str, Any]) -> str:
+    if obj["type"] == "StringMediaObject":
+        return obj.get("text", "").split("\n")[0][:70]
+    if obj["type"] == "PdfMediaObject":
+        return f"{os.path.basename(obj.get('path', '?'))}:page:{obj.get('page', '?')}"
+    if obj["type"] == "SVGMediaObject":
+        return os.path.basename(obj.get("path", "embedded-svg"))
+    return obj.get("path") or obj.get("media_id", "")
+
+
+def _print_layout_report(
+    header: Optional[List[float]],
+    objects: List[Dict[str, Any]],
+    warnings: List[str],
+    errors: List[str],
+    canvas_w: float,
+    canvas_h: float,
+) -> None:
+    print(f"header: {header}")
+    if header:
+        info = _header_description(header)
+        print(
+            "camera: scene_zoom=%s origin=%s%s"
+            % (
+                info["scene_zoom"],
+                tuple(info["origin"]),
+                (" home=%s" % (info.get("home"),)) if info.get("home") else "",
+            )
+        )
+    print(f"canvas (assumed): {canvas_w:g}x{canvas_h:g}")
+    print(f"objects: {len(objects)}")
+
+    items = _layout_items(header, objects, canvas_w, canvas_h)
+    for item in items:
+        obj = item["obj"]
+        label = _object_label(obj)
+        if obj["type"] == "StringMediaObject":
+            print(
+                "[%2d] StringMediaObject line=%d pos=(%g,%g) zoom=%g screen=(%.1f,%.1f) "
+                "pt=%.1f est=%dx%d visible=%s"
+                % (
+                    item["index"],
+                    obj.get("line", 0),
+                    obj["x"],
+                    obj["y"],
+                    obj["zoom"],
+                    item["screen"][0],
+                    item["screen"][1],
+                    item["size_pt"],
+                    round(item["width"]),
+                    round(item["height"]),
+                    item["visible"],
+                )
+            )
+        else:
+            print(
+                "[%2d] %s line=%d pos=(%g,%g) zoom=%g screen=(%.1f,%.1f)"
+                % (
+                    item["index"],
+                    obj["type"],
+                    obj.get("line", 0),
+                    obj["x"],
+                    obj["y"],
+                    obj["zoom"],
+                    item["screen"][0],
+                    item["screen"][1],
+                )
+            )
+        print(f"     {label!r}")
+
+    overlaps = _layout_overlaps(items)
+    if overlaps:
+        print(f"\noverlap warnings ({len(overlaps)}):")
+        for overlap in overlaps:
+            left = overlap["left"]
+            right = overlap["right"]
+            fixes = []
+            if overlap["need_y"] > 0:
+                fixes.append(
+                    f"increase y of objects[{overlap['lower']['index']}] by at least "
+                    f"{math.ceil(overlap['need_y'])}px"
+                )
+            if overlap["need_x"] > 0:
+                fixes.append(
+                    f"increase x of objects[{overlap['right_item']['index']}] by at least "
+                    f"{math.ceil(overlap['need_x'])}px"
+                )
+            fixes.append("use more spacing or columns")
+            print(
+                "- objects[%d] overlaps objects[%d] by %.0fx%.0fpx; %s"
+                % (
+                    right["index"],
+                    left["index"],
+                    overlap["width"],
+                    overlap["height"],
+                    "; ".join(fixes),
+                )
+            )
+
+    if warnings:
+        print("\nparser warnings:")
+        for warning in warnings:
+            print(f"- {warning}")
+    if errors:
+        print("\nparser errors:")
+        for error in errors:
+            print(f"- {error}")
+
+
 def _print_human(
     header: Optional[List[float]],
     objects: List[Dict[str, Any]],
@@ -384,6 +589,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         action="store_true",
         help="Suppress the human summary (errors/warnings are still printed)",
     )
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="Detailed object layout and overlap report (for feeding back to the agent)",
+    )
+    parser.add_argument(
+        "--canvas",
+        default="1280x720",
+        help="Viewport used by --verbose (default: 1280x720)",
+    )
     args = parser.parse_args(argv)
 
     threshold = (
@@ -400,6 +615,27 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
 
     header, objects, warnings, errors = parse(text)
+
+    if args.verbose:
+        try:
+            parts = [part for part in re.split(r"[x×, ]+", args.canvas.strip().lower()) if part]
+            if len(parts) != 2:
+                raise ValueError
+            canvas_w, canvas_h = float(parts[0]), float(parts[1])
+            if canvas_w <= 0 or canvas_h <= 0:
+                raise ValueError
+        except ValueError:
+            print(
+                f"error: invalid --canvas {args.canvas!r}; expected WIDTHxHEIGHT",
+                file=sys.stderr,
+            )
+            return 2
+        _print_layout_report(header, objects, warnings, errors, canvas_w, canvas_h)
+        if errors:
+            return 1
+        if args.strict and warnings:
+            return 1
+        return 0
 
     if args.verify:
         if args.strict and warnings:
