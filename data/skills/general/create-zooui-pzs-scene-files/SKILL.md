@@ -1,7 +1,7 @@
 ---
 name: create-zooui-pzs-scene-files
 description: Create ZooUI .pzs text-scene files from a JSON layout spec, with correct 3/6-field camera headers, URL-encoded StringMediaObject records, screen-to-world coordinates, and visibility checks.
-version: 1.0.0
+version: 1.1.0
 category: general
 tags: [zooui, pzs, scene-authoring, coordinates, text-board]
 status: published
@@ -32,12 +32,16 @@ zoomable notes, or a mind-map-like layout that the user will open with ZooUI
 3. Create the board as a Library document with the server-side PZS spec mode:
 
    ```make_library_file
-   {"name": "<slug>.pzs", "spec": {"scene": {"zoom": 0, "origin": [0, 0], "home": true}, "defaults": {"color": "ffffff", "size_pt": 24, "wrap_px": 1088}, "objects": [{"text": "Title", "x": 80, "y": 60, "size_pt": 56}, {"text": "Body text", "x": 80, "y": 180, "size_pt": 24, "color": "d0d0d0"}]}}
+   {"name": "<slug>.pzs", "spec": {"scene": {"zoom": 0, "origin": [0, 0], "home": true}, "defaults": {"color": "ffffff", "size_pt": 24, "wrap_px": 1088}, "objects": [{"type": "column", "x": 80, "y": 60, "spacing_px": 20, "items": [{"text": "Title", "size_pt": 56}, {"text": "Body text", "size_pt": 24, "color": "d0d0d0"}]}]}}
    ```
 
    `x`/`y` are screen pixels of the text top-left at `scene.zoom=0` and
    `origin=[0,0]`. The server generates the PZS text — world coordinates,
-   wrapping, and URL encoding — so do not hand-encode the media IDs.
+   wrapping, and URL encoding — so do not hand-encode the media IDs. Prefer
+   `column` blocks for stacked text; if you use explicit `y` values, leave at
+   least `2 * size_pt + 8` pixels between blocks and account for multi-line
+   text. Overlapping boxes are rejected by default; if the tool reports an
+   overlap, switch to a column or apply the suggested `x`/`y` fix.
 4. Omit `folder` so the document lands in Unfiled without an approval card. Use
    a folder only if the user asks; creating outside Unfiled triggers a human
    approval.
@@ -81,6 +85,13 @@ zoomable notes, or a mind-map-like layout that the user will open with ZooUI
   alone is not the scale.
 - ZooUI hides strings that are too wide or too tall for the viewport. At
   1280×720, keep the estimated width under 1280px and the font above ~10pt.
+- Do not stack text with manual `y` increments smaller than `~2 * size_pt + 8`.
+  Real line height is about 1.8× the point size, and multi-line text multiplies
+  it. Use `column` blocks instead of hand-computed `y` values.
+- The builder reports overlap warnings with concrete `x`/`y` adjustments. Fix
+  those before finalizing; switch to a `column` block when possible. The tool
+  rejects overlapping boards unless `spec.allow_overlap` is set to `true` for
+  intentional layering.
 - There is no z-index. Render order is by on-screen area (`smaller_on_top` by
   default), not by file order.
 - The opening animation starts 5 zoom levels out and moves to the saved camera.
@@ -100,6 +111,8 @@ zoomable notes, or a mind-map-like layout that the user will open with ZooUI
   `read_library_file name="<slug>.pzs"` returns the generated text.
 - The header has 3 or 6 numeric fields; every object line has exactly 5
   whitespace-separated fields.
+- The tool output has no overlap warnings. If it does, apply the suggested
+  `x`/`y` adjustment or switch to a `column` block, then regenerate.
 - Each `StringMediaObject` media ID starts with `string:`, has six hex color
   digits, and URL-decodes to readable text.
 - The user exports the document from the Library and opens it in ZooUI. Confirm
@@ -153,7 +166,7 @@ same builder as the optional local CLI, so coordinates, wrapping, and encoding
 are exact.
 
 ```make_library_file
-{"name": "starter-board.pzs", "spec": {"scene": {"zoom": 0, "origin": [0, 0], "home": true}, "defaults": {"color": "ffffff", "size_pt": 24, "wrap_px": 1088}, "objects": [{"text": "Title", "x": 80, "y": 60, "size_pt": 56}, {"text": "Body", "x": 80, "y": 160, "size_pt": 24, "color": "d0d0d0"}]}}
+{"name": "starter-board.pzs", "spec": {"scene": {"zoom": 0, "origin": [0, 0], "home": true}, "defaults": {"color": "ffffff", "size_pt": 24, "wrap_px": 1088}, "objects": [{"type": "column", "x": 80, "y": 60, "spacing_px": 20, "items": [{"text": "Title", "size_pt": 56}, {"text": "Body", "size_pt": 24, "color": "d0d0d0"}]}]}}
 ```
 
 Spec schema:
@@ -166,19 +179,19 @@ Spec schema:
     "color": "ffffff",
     "size_pt": 24,
     "wrap_px": 1088,
-    "spacing_px": 16
+    "spacing_px": 20
   },
   "objects": [
-    {"text": "Title", "x": 80, "y": 60, "size_pt": 56},
-    {"text": "Body text", "x": 80, "y": 150, "size_pt": 24, "color": "d0d0d0"},
     {
       "type": "column",
       "x": 80,
-      "y": 240,
-      "spacing_px": 14,
+      "y": 60,
+      "spacing_px": 20,
       "items": [
-        {"text": "First item"},
-        {"text": "Second item", "color": "bbbbbb"}
+        {"text": "Title", "size_pt": 56},
+        {"text": "Body text", "size_pt": 24, "color": "d0d0d0"},
+        {"text": "First item", "size_pt": 18, "color": "bbbbbb"},
+        {"text": "Second item", "size_pt": 18, "color": "bbbbbb"}
       ]
     }
   ]
@@ -196,6 +209,8 @@ Spec schema:
   metrics. Use left-aligned `x` when exact placement matters.
 - `column`: layout-only. Items stack vertically with `spacing_px`; each item may
   override `x`, `y`, `size_pt`, `color`, `wrap_px`, or `advance_px`.
+- `allow_overlap`: default `false`. Overlapping text boxes are rejected; set it
+  to `true` only for intentional layered text.
 
 **Optional local helper (host-only)**
 
@@ -221,8 +236,16 @@ Spec:
   "scene": {"zoom": 0, "origin": [0, 0], "home": true},
   "defaults": {"color": "ffffff", "size_pt": 24, "wrap_px": 1088},
   "objects": [
-    {"text": "ZooUI Text Board", "x": 80, "y": 60, "size_pt": 56},
-    {"text": "A generated text-only scene", "x": 80, "y": 180, "size_pt": 24, "color": "9fd67a"}
+    {
+      "type": "column",
+      "x": 80,
+      "y": 60,
+      "spacing_px": 20,
+      "items": [
+        {"text": "ZooUI Text Board", "size_pt": 56},
+        {"text": "A generated text-only scene", "size_pt": 24, "color": "9fd67a"}
+      ]
+    }
   ]
 }
 ```
@@ -230,7 +253,7 @@ Spec:
 Create the Library document:
 
 ```make_library_file
-{"name": "starter-board.pzs", "spec": {"scene": {"zoom": 0, "origin": [0, 0], "home": true}, "defaults": {"color": "ffffff", "size_pt": 24, "wrap_px": 1088}, "objects": [{"text": "ZooUI Text Board", "x": 80, "y": 60, "size_pt": 56}, {"text": "A generated text-only scene", "x": 80, "y": 180, "size_pt": 24, "color": "9fd67a"}]}}
+{"name": "starter-board.pzs", "spec": {"scene": {"zoom": 0, "origin": [0, 0], "home": true}, "defaults": {"color": "ffffff", "size_pt": 24, "wrap_px": 1088}, "objects": [{"type": "column", "x": 80, "y": 60, "spacing_px": 20, "items": [{"text": "ZooUI Text Board", "size_pt": 56}, {"text": "A generated text-only scene", "size_pt": 24, "color": "9fd67a"}]}]}}
 ```
 
 The stored document content starts with:
@@ -238,10 +261,12 @@ The stored document content starts with:
 ```
 0	0	0	0	0	0
 StringMediaObject	string:ffffff:ZooUI%20Text%20Board	1.22239242134	80	60
-StringMediaObject	string:9fd67a:A%20generated%20text-only%20scene	0	80	180
+StringMediaObject	string:9fd67a:A%20generated%20text-only%20scene	0	80	189.2
 ```
 
 `1.22239242134 = log2(56/24)`, so the first string renders at 56pt on screen.
+The column places the subtitle at `189.2`, computed from the title's line height
+plus `spacing_px`, so the two cannot overlap.
 
 Verify with `read_library_file name="starter-board.pzs"`, then Export it from
 the Library and open the downloaded file in ZooUI.

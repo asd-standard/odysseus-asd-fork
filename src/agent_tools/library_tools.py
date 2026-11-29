@@ -563,6 +563,20 @@ class MakeLibraryFileTool:
                     ),
                     "exit_code": 1,
                 }
+            overlap_warnings = [warning for warning in pzs_warnings if "overlaps" in warning]
+            if overlap_warnings and not spec.get("allow_overlap"):
+                shown = overlap_warnings[:3]
+                more = len(overlap_warnings) - len(shown)
+                return {
+                    "error": (
+                        "make_library_file: generated board has overlapping text; "
+                        + "; ".join(shown)
+                        + (f" (+{more} more)" if more else "")
+                        + ". Use column blocks, or set spec.allow_overlap=true if the "
+                        "overlap is intentional."
+                    ),
+                    "exit_code": 1,
+                }
             language = "text"
         else:
             if not isinstance(body, str):
@@ -647,7 +661,10 @@ class MakeLibraryFileTool:
             object_count = sum(1 for line in body.splitlines()[1:] if line.strip())
             output += f" Generated {object_count} PZS object(s) from spec."
             if pzs_warnings:
-                output += " Warnings: " + "; ".join(pzs_warnings)
+                shown = pzs_warnings[:6]
+                output += " Warnings: " + "; ".join(shown)
+                if len(pzs_warnings) > len(shown):
+                    output += f" (+{len(pzs_warnings) - len(shown)} more)"
             output += " Export it from the Library to get a .pzs file."
         return {
             "output": output,

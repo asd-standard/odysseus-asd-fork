@@ -138,11 +138,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     problems, _summary = verify_pzs(content)
     if not args.quiet:
         _print_summary(content, warnings, quiet=False)
-    if problems or (args.strict and warnings):
+    strict_warnings = warnings
+    if spec.get("allow_overlap"):
+        strict_warnings = [warning for warning in warnings if "overlaps" not in warning]
+    if problems or (args.strict and strict_warnings):
         if args.quiet:
             for problem in problems:
                 print(f"error: {problem}", file=sys.stderr)
-            for warning in warnings:
+            for warning in strict_warnings:
                 print(f"warning: {warning}", file=sys.stderr)
         return 1
 

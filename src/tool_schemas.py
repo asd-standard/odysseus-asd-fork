@@ -102,7 +102,7 @@ FUNCTION_TOOL_SCHEMAS = [
                     "content": {"type": "string", "description": "Full text content of the file. Omit when using `spec`."},
                     "spec": {
                         "type": "object",
-                        "description": "For a `.pzs` filename: JSON layout spec instead of content. Keys: scene {zoom, origin, home}, canvas {width, height, margin}, defaults {color, size_pt, wrap_px, spacing_px}, objects [{type:'text'|'column', text, x, y, size_pt, color, wrap_px, items}]. The server generates the PZS text; do not hand-encode."
+                        "description": "For a `.pzs` filename: JSON layout spec instead of content. Keys: scene {zoom, origin, home}, canvas {width, height, margin}, defaults {color, size_pt, wrap_px, spacing_px}, objects [{type:'text'|'column', text, x, y, size_pt, color, wrap_px, items}], and allow_overlap (bool, default false). The server generates the PZS text; do not hand-encode. Overlapping text boxes are rejected unless allow_overlap is true."
                     },
                     "folder": {"type": "string", "description": "Optional destination: folder id, full path (e.g. 'Work/Reports'), or unique folder name. Omit (or use 'unfiled') for the library root. Creating outside Unfiled requires human approval."}
                 },

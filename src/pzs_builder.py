@@ -26,6 +26,13 @@ from urllib.parse import quote, unquote
 
 BASE_POINTSIZE = 24.0
 VIEWER_WIDTH_PADDING_CHARS = 7  # StringMediaObject measures longest_line + "-------"
+# Conservative defaults for stacked text. Measured QFontMetrics.height() is
+# about 1.8x the point size; 1.95 leaves room for font/DPI variation and
+# multi-line boxes. The overlap check uses even more conservative factors.
+DEFAULT_LINE_HEIGHT_FACTOR = 1.95
+DEFAULT_SPACING_PX = 20.0
+OVERLAP_LINE_FACTOR = 1.95
+OVERLAP_CHAR_FACTOR = 0.68
 KNOWN_CLASSES = {
     "StringMediaObject",
     "TiledMediaObject",
@@ -179,6 +186,7 @@ class Context:
     margin: float
     settings: Settings
     warnings: List[str]
+    boxes: List[Dict[str, Any]]
 
 
 def _resolve_settings(spec: Dict[str, Any], canvas_w: float, margin: float) -> Settings:
@@ -201,9 +209,12 @@ def _resolve_settings(spec: Dict[str, Any], canvas_w: float, margin: float) -> S
     if size_pt <= 0:
         raise SpecError("defaults.size_pt: must be > 0")
 
-    line_factor = _as_float(raw.get("line_height_factor", 1.85), "defaults.line_height_factor")
+    line_factor = _as_float(
+        raw.get("line_height_factor", DEFAULT_LINE_HEIGHT_FACTOR),
+        "defaults.line_height_factor",
+    )
     char_factor = _as_float(raw.get("char_width_factor", 0.65), "defaults.char_width_factor")
-    spacing_px = _as_float(raw.get("spacing_px", 18.0), "defaults.spacing_px")
+    spacing_px = _as_float(raw.get("spacing_px", DEFAULT_SPACING_PX), "defaults.spacing_px")
     if line_factor <= 0 or char_factor <= 0:
         raise SpecError("defaults.line_height_factor and char_width_factor must be > 0")
     if spacing_px < 0:
@@ -398,6 +409,15 @@ def _emit_text(obj: Dict[str, Any], ctx: Context, path: str) -> Tuple[List[str],
             f"{estimated_width:.0f}x{estimated_height:.0f}) is outside the canvas"
         )
 
+    ctx.boxes.append(
+        {
+            "path": path,
+            "text": text,
+            "size_pt": size_pt,
+            "screen": (screen_x, screen_y),
+        }
+    )
+
     media_id = f"string:{color}:{quote(text, safe='')}"
     line = "\t".join(
         (
@@ -409,6 +429,79 @@ def _emit_text(obj: Dict[str, Any], ctx: Context, path: str) -> Tuple[List[str],
         )
     )
     return [line], estimated_height
+
+
+def _append_overlap_warnings(ctx: Context) -> None:
+    """Append actionable warnings when conservative text boxes overlap.
+
+    The builder cannot know whether an overlap is intentional, so it only
+    warns.  The factors are deliberately more conservative than the layout
+    defaults to catch near-misses caused by font/DPI variation.
+    """
+    if len(ctx.boxes) < 2:
+        return
+
+    char_factor = max(ctx.settings.char_factor, OVERLAP_CHAR_FACTOR)
+    line_factor = max(ctx.settings.line_factor, OVERLAP_LINE_FACTOR)
+    boxes: List[Tuple[Dict[str, Any], float, float]] = []
+    for item in ctx.boxes:
+        boxes.append(
+            (
+                item,
+                estimate_width(item["text"], item["size_pt"], char_factor),
+                estimate_height(item["text"], item["size_pt"], line_factor),
+            )
+        )
+
+    warnings: List[str] = []
+    for i in range(len(boxes)):
+        a, aw, ah = boxes[i]
+        ax, ay = a["screen"]
+        for j in range(i + 1, len(boxes)):
+            b, bw, bh = boxes[j]
+            bx, by = b["screen"]
+            overlap_w = min(ax + aw, bx + bw) - max(ax, bx)
+            overlap_h = min(ay + ah, by + bh) - max(ay, by)
+            if overlap_w <= 0.5 or overlap_h <= 0.5:
+                continue
+
+            if by >= ay:
+                lower, upper, upper_h = b, a, ah
+            else:
+                lower, upper, upper_h = a, b, bh
+            need_y = (upper["screen"][1] + upper_h + 4) - lower["screen"][1]
+
+            if bx >= ax:
+                right, left, left_w = b, a, aw
+            else:
+                right, left, left_w = a, b, bw
+            need_x = (left["screen"][0] + left_w + 8) - right["screen"][0]
+
+            fixes: List[str] = []
+            if need_y > 0:
+                fixes.append(
+                    f"increase y of `{lower['path']}` by at least {math.ceil(need_y)}px"
+                )
+            if need_x > 0:
+                fixes.append(
+                    f"increase x of `{right['path']}` by at least {math.ceil(need_x)}px"
+                )
+            fixes.append("use a column block")
+            warnings.append(
+                f"{b['path']} overlaps {a['path']} "
+                f"({overlap_w:.0f}x{overlap_h:.0f}px); " + "; ".join(fixes)
+            )
+            if len(warnings) >= 10:
+                break
+        if len(warnings) >= 10:
+            break
+
+    if warnings:
+        ctx.warnings.extend(warnings)
+        if len(warnings) >= 10:
+            ctx.warnings.append(
+                "overlap check: 10+ overlaps found; use column blocks for stacked text"
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -443,6 +536,7 @@ def build_pzs(spec: Dict[str, Any]) -> Tuple[str, List[str]]:
         margin=margin,
         settings=settings,
         warnings=[],
+        boxes=[],
     )
     if scene_zoom < -10.0 or scene_zoom > 12.0:
         ctx.warnings.append(
@@ -458,6 +552,8 @@ def build_pzs(spec: Dict[str, Any]) -> Tuple[str, List[str]]:
     for index, obj in enumerate(objects):
         obj_lines, _height = _walk(obj, ctx, f"objects[{index}]")
         lines.extend(obj_lines)
+
+    _append_overlap_warnings(ctx)
 
     if not objects:
         ctx.warnings.append("objects: the scene contains only a camera header")

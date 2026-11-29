@@ -308,3 +308,32 @@ async def test_make_library_file_pzs_spec_rejects_bad_color():
     )
     assert out["exit_code"] == 1
     assert "invalid color" in out["error"]
+
+
+async def test_make_library_file_pzs_spec_rejects_overlap_by_default():
+    spec = {
+        "scene": {"zoom": 0, "origin": [0, 0]},
+        "objects": [
+            {"text": "Title", "x": 0, "y": 0, "size_pt": 38},
+            {"text": "Subtitle", "x": 0, "y": 52, "size_pt": 15},
+        ],
+    }
+    out = await _call_make({"name": "overlap.pzs", "spec": spec})
+    assert out["exit_code"] == 1
+    assert "overlapping" in out["error"]
+    assert "column block" in out["error"]
+
+
+async def test_make_library_file_pzs_spec_allows_intentional_overlap():
+    spec = {
+        "scene": {"zoom": 0, "origin": [0, 0]},
+        "objects": [
+            {"text": "Title", "x": 0, "y": 0, "size_pt": 38},
+            {"text": "Subtitle", "x": 0, "y": 52, "size_pt": 15},
+        ],
+        "allow_overlap": True,
+    }
+    out = await _call_make({"name": "overlap.pzs", "spec": spec})
+    assert out["exit_code"] == 0
+    assert "overlaps" in out["output"]
+    assert "column block" in out["output"]

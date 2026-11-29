@@ -1,7 +1,7 @@
 ---
 name: read-and-summarize-pzs-spatial-boards
 description: Read, parse, verify, and summarize ZooUI .pzs spatial boards: decode 3/6-field camera headers and 5-field object records, URL-decode string/SVG payloads, and cluster notes around PDF anchors by scene-coordinate proximity.
-version: 2.0.0
+version: 2.0.1
 category: general
 tags: [pzs, zooui, spatial-canvas, parsing, verification, clustering]
 status: published

@@ -82,3 +82,56 @@ def test_verify_detects_wrong_field_count():
     content = "0\t0\t0\nStringMediaObject\tstring:ffffff:x\t0\t1\n"
     problems, _summary = verify_pzs(content)
     assert any("expected 5 fields" in problem for problem in problems)
+
+
+def test_build_warns_on_tight_vertical_placement():
+    spec = {
+        "scene": {"zoom": 0, "origin": [0, 0]},
+        "objects": [
+            {"text": "Title", "x": 0, "y": 0, "size_pt": 38},
+            {"text": "Subtitle", "x": 0, "y": 52, "size_pt": 15},
+        ],
+    }
+    _content, warnings = build_pzs(spec)
+    assert any("overlaps" in warning for warning in warnings)
+    assert any("column block" in warning for warning in warnings)
+
+
+def test_column_stacking_does_not_warn_on_overlap():
+    spec = {
+        "scene": {"zoom": 0, "origin": [0, 0]},
+        "objects": [
+            {
+                "type": "column",
+                "x": 0,
+                "y": 0,
+                "spacing_px": 20,
+                "items": [
+                    {"text": "Title", "size_pt": 38},
+                    {"text": "Subtitle", "size_pt": 15},
+                ],
+            }
+        ],
+    }
+    _content, warnings = build_pzs(spec)
+    assert not any("overlaps" in warning for warning in warnings)
+
+
+def test_column_stacking_handles_multiline_text():
+    spec = {
+        "scene": {"zoom": 0, "origin": [0, 0]},
+        "objects": [
+            {
+                "type": "column",
+                "x": 0,
+                "y": 0,
+                "spacing_px": 20,
+                "items": [
+                    {"text": "Line one\nLine two\nLine three", "size_pt": 20},
+                    {"text": "Next block", "size_pt": 20},
+                ],
+            }
+        ],
+    }
+    _content, warnings = build_pzs(spec)
+    assert not any("overlaps" in warning for warning in warnings)

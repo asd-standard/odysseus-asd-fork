@@ -330,6 +330,11 @@ object_zoom = log2(T / max(intrinsic_width, intrinsic_height)) - scene_zoom
 - Keep the estimated width below the viewport width. At 24 pt that is roughly
   75 characters; the viewer also adds up to seven dashes when measuring.
 - Split long paragraphs with `\n` or let the builder wrap them.
+- Real line height is about 1.8× the point size; multi-line text multiplies it.
+- Stack text with `column` blocks, or leave at least `2 * size_pt + 8` vertical
+  pixels between blocks. Do not use small manual `y` increments.
+- The builder reports overlap warnings with concrete `x`/`y` adjustments.
+  Switch to a `column` block or apply the fix before finalizing.
 - Remember that the string is hidden, not clipped, when it exceeds the limits.
 
 ## 6. Parsing and clustering
