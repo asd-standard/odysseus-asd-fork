@@ -240,10 +240,30 @@ def _parse_args(content: str) -> dict:
     raw = (content or "").strip()
     if raw.startswith("{"):
         try:
-            return json.loads(raw)
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                return parsed
         except (json.JSONDecodeError, TypeError, ValueError):
             pass
-    return {}
+
+    # Fallback for fenced key: value blocks. The JSON form is preferred
+    # (especially for `spec`), but local models often emit the simple form.
+    out: dict = {}
+    current = None
+    buf: list[str] = []
+    for line in raw.splitlines():
+        key, sep, value = line.partition(":")
+        key_name = key.strip().lower()
+        if sep and key_name in ("name", "folder", "folder_id", "content"):
+            if current:
+                out[current] = "\n".join(buf).strip("\n")
+            current = key_name
+            buf = [value.lstrip()]
+        elif current:
+            buf.append(line)
+    if current:
+        out[current] = "\n".join(buf).strip("\n")
+    return out
 
 
 def _parse_paging(args: dict):
@@ -492,18 +512,79 @@ class MakeLibraryFileTool:
         args = _parse_args(content)
         name = (args.get("name") or "").strip()
         body = args.get("content", "")
+        spec = args.get("spec")
         folder_arg = args.get("folder") or args.get("folder_id")
         if not name:
             return {"error": "make_library_file: 'name' is required (e.g. 'notes.md').", "exit_code": 1}
-        if not body:
-            return {"error": "make_library_file: 'content' is required — the file body text.", "exit_code": 1}
+
+        pzs_warnings: list[str] = []
+        if spec is not None:
+            if not name.lower().endswith(".pzs"):
+                return {
+                    "error": "make_library_file: spec mode requires a filename ending in .pzs.",
+                    "exit_code": 1,
+                }
+            if body:
+                return {
+                    "error": "make_library_file: provide either content or spec, not both.",
+                    "exit_code": 1,
+                }
+            if isinstance(spec, str):
+                try:
+                    spec = json.loads(spec)
+                except (json.JSONDecodeError, TypeError, ValueError) as exc:
+                    return {
+                        "error": f"make_library_file: spec is not valid JSON: {exc}",
+                        "exit_code": 1,
+                    }
+            if not isinstance(spec, dict):
+                return {
+                    "error": "make_library_file: spec must be a JSON object.",
+                    "exit_code": 1,
+                }
+            try:
+                from src.pzs_builder import SpecError, build_pzs, verify_pzs
+
+                body, pzs_warnings = build_pzs(spec)
+            except SpecError as exc:
+                return {"error": f"make_library_file: {exc}", "exit_code": 1}
+            except Exception as exc:
+                logger.exception("make_library_file: PZS spec build failed")
+                return {
+                    "error": f"make_library_file: could not build PZS: {exc}",
+                    "exit_code": 1,
+                }
+            problems, _summary = verify_pzs(body)
+            if problems:
+                return {
+                    "error": (
+                        "make_library_file: generated PZS failed validation: "
+                        + "; ".join(problems[:5])
+                    ),
+                    "exit_code": 1,
+                }
+            language = "text"
+        else:
+            if not isinstance(body, str):
+                return {
+                    "error": "make_library_file: content must be a string.",
+                    "exit_code": 1,
+                }
+            if not body:
+                return {
+                    "error": "make_library_file: 'content' or 'spec' is required.",
+                    "exit_code": 1,
+                }
+            language = _language_for_name(name)
 
         MAX_SIZE = 500_000
         if len(body) > MAX_SIZE:
-            return {"error": f"make_library_file: content too large ({len(body)} chars). Max is {MAX_SIZE:,}.", "exit_code": 1}
+            return {
+                "error": f"make_library_file: content too large ({len(body)} chars). Max is {MAX_SIZE:,}.",
+                "exit_code": 1,
+            }
 
         owner = ctx.get("owner")
-        language = _language_for_name(name)
         doc_id = str(uuid.uuid4())
         folder = None
         folder_id_value = None
@@ -558,11 +639,18 @@ class MakeLibraryFileTool:
             if folder is not None
             else "'Unfiled documents'"
         )
+        output = (
+            f"File saved to the library as document `{name}` in {destination} "
+            f"(id: {doc_id}). Use list_library_files to verify."
+        )
+        if spec is not None:
+            object_count = sum(1 for line in body.splitlines()[1:] if line.strip())
+            output += f" Generated {object_count} PZS object(s) from spec."
+            if pzs_warnings:
+                output += " Warnings: " + "; ".join(pzs_warnings)
+            output += " Export it from the Library to get a .pzs file."
         return {
-            "output": (
-                f"File saved to the library as document `{name}` in {destination} "
-                f"(id: {doc_id}). Use list_library_files to verify."
-            ),
+            "output": output,
             "exit_code": 0,
             "document": {
                 "id": doc_id,
@@ -595,6 +683,7 @@ def library_action_approval_review(
             return None
         name = str(args.get("name") or "").strip() or "file"
         body = str(args.get("content") or "")
+        spec = args.get("spec")
         db = SessionLocal()
         try:
             folder, error = _resolve_folder_strict(db, owner, folder_arg)
@@ -603,6 +692,11 @@ def library_action_approval_review(
             destination = folder_path(db, owner, folder) or folder.name
         finally:
             db.close()
+        display_content = (
+            f'generate "{name}" from a PZS spec in "{destination}"'
+            if spec is not None
+            else f'create "{name}" ({len(body):,} chars) in "{destination}"'
+        )
         return {
             "category": LIBRARY_FOLDER_APPROVAL_CATEGORY,
             "question": f'Do you want to create "{name}" in "{destination}"?',
@@ -610,9 +704,7 @@ def library_action_approval_review(
                 "The assistant wants to create a file in a library folder. "
                 "Approving runs only this exact action once."
             ),
-            "display_content": (
-                f'create "{name}" ({len(body):,} chars) in "{destination}"'
-            ),
+            "display_content": display_content,
         }
 
     if tool_name == "manage_library_folders":

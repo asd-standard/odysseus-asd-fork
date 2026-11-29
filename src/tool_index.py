@@ -78,7 +78,7 @@ BUILTIN_TOOL_DESCRIPTIONS: Dict[str, str] = {
     "web_fetch": "Fetch and read the text content of a specific URL/website the user names (e.g. 'check example.com', 'open this link'). Use when you have a concrete URL; for open-ended lookups use web_search instead.",
     "list_library_files": "List files in the document library. With no folder, shows the root view (top-level folders + unfiled documents). Pass folder=<id|name> to list that folder's contents.",
     "read_library_file": "Read a document from the library, or bulk-read every document in a folder. Pass name=<exact document name> for a single file, or folder=<id|name> to read all documents in a folder concatenated with headers. Long content pages in ~20000-char chunks: call again with offset=next_offset to read more.",
-    "make_library_file": "Create a new document in the library. Provide a name (e.g. 'notes.md') and the full body text. Omit folder for Unfiled; pass folder=<id|path|name> to create it directly in a library folder. Creating outside Unfiled requires human approval. The document appears immediately in list_library_files.",
+    "make_library_file": "Create a new document in the library. Provide a name (e.g. 'notes.md') and the full body text, or use a `spec` object with a `.pzs` name to generate a ZooUI scene server-side (world coordinates, wrapping, URL encoding). Omit folder for Unfiled; pass folder=<id|path|name> to create it directly in a library folder. Creating outside Unfiled requires human approval. The document appears immediately in list_library_files. Export `.pzs` documents from the Library to get a real file.",
     "manage_library_folders": "Create, move, or rename folders in the document library. action=create takes name + optional parent; action=move takes folder + destination parent; action=rename takes folder + new name. Folder arguments accept an id, full path like 'Work/Reports', or a unique name. Every create/move/rename requires human approval through a one-use card. Use list_library_files to discover folder ids and paths.",
     "read_upload": "Read a non-image file attached to this chat by its upload id when the inline text was truncated or omitted. Supports text files and PDFs, paged with offset/limit.",
     "create_document": "Create a new document in the editor panel. For code, articles, text content longer than 15 lines, unless an already-open document/email draft is the obvious target. If an email compose draft is open, edit that draft instead of creating another document.",
@@ -447,7 +447,9 @@ class ToolIndex:
         frozenset({"save to library", "save as file", "write to library",
                    "store in library", "add to library", "save this as",
                    "save the result", "save my notes", "save to my",
-                   "create in folder", "save in folder", "file in folder"}):
+                   "create in folder", "save in folder", "file in folder",
+                   "zooui", "pzs", "spatial board", "zoomable scene",
+                   "zoomable board", "scene file"}):
             {"make_library_file"},
         frozenset({"move document", "move file", "move my file", "move my doc",
                    "move to folder", "move into folder", "move it to",

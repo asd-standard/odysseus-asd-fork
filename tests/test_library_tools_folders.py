@@ -238,3 +238,73 @@ async def test_make_library_file_requires_name_and_content():
     out = await _call_make({"name": "x.md"})
     assert out["exit_code"] == 1
     assert "content" in out["error"]
+
+
+# ── make_library_file PZS spec mode ─────────────────────────────────────────
+
+
+async def test_make_library_file_key_value_block():
+    out = await lt.MakeLibraryFileTool().execute(
+        "name: notes.md\ncontent: hello from a fenced block",
+        {"owner": "tester"},
+    )
+    assert out["exit_code"] == 0
+    assert out["document"]["title"] == "notes.md"
+
+
+async def test_make_library_file_pzs_spec_mode():
+    spec = {
+        "scene": {"zoom": 0, "origin": [0, 0], "home": True},
+        "defaults": {"color": "ffffff", "size_pt": 24, "wrap_px": 1088},
+        "objects": [{"text": "Hello PZS", "x": 10, "y": 20, "size_pt": 48}],
+    }
+    out = await _call_make({"name": "board.pzs", "spec": spec})
+    assert out["exit_code"] == 0
+    assert "Generated 1 PZS object(s)" in out["output"]
+    doc_id = out["document"]["id"]
+
+    db = _TS()
+    try:
+        doc = db.query(Document).filter(Document.id == doc_id).first()
+        assert doc is not None
+        assert doc.title == "board.pzs"
+        assert doc.language == "text"
+        content = doc.current_content
+        assert content.splitlines()[0] == "0\t0\t0\t0\t0\t0"
+        assert "StringMediaObject\tstring:ffffff:Hello%20PZS\t1\t10\t20" in content
+    finally:
+        db.close()
+
+    read = await _call_read({"name": "board.pzs"})
+    assert read["exit_code"] == 0
+    assert "Hello%20PZS" in read["output"]
+
+
+async def test_make_library_file_pzs_spec_requires_pzs_name():
+    out = await _call_make({"name": "board.txt", "spec": {"scene": {}}})
+    assert out["exit_code"] == 1
+    assert ".pzs" in out["error"]
+
+
+async def test_make_library_file_pzs_spec_rejects_both_content_and_spec():
+    out = await _call_make(
+        {"name": "board.pzs", "content": "x", "spec": {"scene": {}}}
+    )
+    assert out["exit_code"] == 1
+    assert "either content or spec" in out["error"]
+
+
+async def test_make_library_file_pzs_spec_rejects_invalid_spec():
+    out = await _call_make(
+        {"name": "board.pzs", "spec": {"objects": "not a list"}}
+    )
+    assert out["exit_code"] == 1
+    assert "objects" in out["error"]
+
+
+async def test_make_library_file_pzs_spec_rejects_bad_color():
+    out = await _call_make(
+        {"name": "board.pzs", "spec": {"objects": [{"text": "x", "color": "zzz"}]}}
+    )
+    assert out["exit_code"] == 1
+    assert "invalid color" in out["error"]

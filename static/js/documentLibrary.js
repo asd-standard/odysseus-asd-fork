@@ -1205,7 +1205,7 @@ let _libraryPreviewUnreg = null; // escMenuStack unregister for the preview pane
           const blob = new Blob([full.current_content || ''], { type: 'text/plain' });
           const a = document.createElement('a');
           a.href = URL.createObjectURL(blob);
-          a.download = (full.title || 'document') + ext;
+          a.download = (full.title || 'document') + (full.title && full.title.includes('.') ? '' : ext);
           a.click();
           URL.revokeObjectURL(a.href);
         } catch { if (uiModule) uiModule.showError('Failed to export document'); }

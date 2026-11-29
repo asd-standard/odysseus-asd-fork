@@ -94,15 +94,19 @@ FUNCTION_TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "make_library_file",
-            "description": "Create a new document in the library. Provide a filename (e.g. 'notes.md') and the full text content. With no `folder` it lands in Unfiled; pass a folder id, full path like 'Work/Reports', or unique folder name to create it directly in that folder. Creating in a real folder requires explicit human approval. The document is immediately available via list_library_files and read_library_file. Only supports text-based formats — NOT PDFs, images, or binary files.",
+            "description": "Create a new document in the library. Provide a filename and either the full text `content` or a `spec` for a generated ZooUI `.pzs` scene. With no `folder` it lands in Unfiled; pass a folder id, full path like 'Work/Reports', or unique folder name to create it directly in that folder. Creating in a real folder requires explicit human approval. The document is immediately available via list_library_files and read_library_file. For a `.pzs` name, pass `spec` (scene/canvas/defaults/objects) instead of content: the server generates the PZS text with correct world coordinates, wrapping, and URL encoding. Only supports text-based formats — NOT PDFs, images, or binary files. Export a `.pzs` document from the Library to get a real file.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "Filename (e.g. 'notes.md', 'report.txt'). Must not contain path separators — bare name only."},
-                    "content": {"type": "string", "description": "Full text content of the file"},
+                    "name": {"type": "string", "description": "Filename (e.g. 'notes.md', 'board.pzs'). Must not contain path separators — bare name only."},
+                    "content": {"type": "string", "description": "Full text content of the file. Omit when using `spec`."},
+                    "spec": {
+                        "type": "object",
+                        "description": "For a `.pzs` filename: JSON layout spec instead of content. Keys: scene {zoom, origin, home}, canvas {width, height, margin}, defaults {color, size_pt, wrap_px, spacing_px}, objects [{type:'text'|'column', text, x, y, size_pt, color, wrap_px, items}]. The server generates the PZS text; do not hand-encode."
+                    },
                     "folder": {"type": "string", "description": "Optional destination: folder id, full path (e.g. 'Work/Reports'), or unique folder name. Omit (or use 'unfiled') for the library root. Creating outside Unfiled requires human approval."}
                 },
-                "required": ["name", "content"]
+                "required": ["name"]
             }
         }
     },
@@ -1165,11 +1169,15 @@ def function_call_to_tool_block(name: str, arguments: str) -> Optional[ToolBlock
             "limit": args.get("limit"),
         })
     elif tool_type == "make_library_file":
-        content = json.dumps({
+        capture = {
             "name": args.get("name", ""),
-            "content": args.get("content", ""),
             "folder": args.get("folder") or args.get("folder_id", ""),
-        })
+        }
+        if args.get("spec") is not None:
+            capture["spec"] = args["spec"]
+        else:
+            capture["content"] = args.get("content", "")
+        content = json.dumps(capture)
     elif tool_type == "create_document":
         parts = [args.get("title", "Untitled")]
         if args.get("language"):
