@@ -1,7 +1,7 @@
 ---
 name: create-zooui-pzs-scene-files
 description: Create ZooUI .pzs text-scene files from a JSON layout spec, with correct 3/6-field camera headers, URL-encoded StringMediaObject records, screen-to-world coordinates, and visibility checks.
-version: 1.1.0
+version: 1.2.0
 category: general
 tags: [zooui, pzs, scene-authoring, coordinates, text-board]
 status: published
@@ -21,27 +21,22 @@ zoomable notes, or a mind-map-like layout that the user will open with ZooUI
 
 ## Procedure
 
-1. Load the full skill and the canonical format reference:
-   `manage_skills` with `action="view"` and `name="create-zooui-pzs-scene-files"`;
-   then `manage_skills` with `action="view_ref"`,
-   `name="create-zooui-pzs-scene-files"`, `path="reference/zooui-pzs-format.md"`.
-2. Design on a 1280×720 black canvas. Use 56pt title, 28–32pt headings, 20–24pt
-   body, 16–18pt captions. Use light text (`ffffff`, `d0d0d0`, `ffd166`,
-   `9fd67a`). Keep lines under about 75 characters at 24pt; let the server-side
-   wrapper handle longer paragraphs.
-3. Create the board as a Library document with the server-side PZS spec mode:
+1. Load the full skill with `manage_skills action="view"`. Load
+   `reference/zooui-pzs-format.md` only for the advanced object form, custom
+   coordinates, or debugging — not for a normal text board.
+2. Design the content, not the coordinates. Prefer one to three columns. The
+   server stacks, wraps, and positions everything; do not compute `x`/`y`.
+3. Create the Library document with the compact outline mode:
 
    ```make_library_file
-   {"name": "<slug>.pzs", "spec": {"scene": {"zoom": 0, "origin": [0, 0], "home": true}, "defaults": {"color": "ffffff", "size_pt": 24, "wrap_px": 1088}, "objects": [{"type": "column", "x": 80, "y": 60, "spacing_px": 20, "items": [{"text": "Title", "size_pt": 56}, {"text": "Body text", "size_pt": 24, "color": "d0d0d0"}]}]}}
+   {"name": "<slug>.pzs", "spec": {"header": "# Title\nSubtitle\n\nIntro paragraph...", "columns": ["## Column 1\n- item\n- item", "## Column 2\n- item\n- item", "## Column 3\n- item\n- item"], "column_gap": 20}}
    ```
 
-   `x`/`y` are screen pixels of the text top-left at `scene.zoom=0` and
-   `origin=[0,0]`. The server generates the PZS text — world coordinates,
-   wrapping, and URL encoding — so do not hand-encode the media IDs. Prefer
-   `column` blocks for stacked text; if you use explicit `y` values, leave at
-   least `2 * size_pt + 8` pixels between blocks and account for multi-line
-   text. Overlapping boxes are rejected by default; if the tool reports an
-   overlap, switch to a column or apply the suggested `x`/`y` fix.
+   `header` is full-width at the top; `columns` are side-by-side with equal
+   widths. Use `outline` instead of `header`/`columns` for a single column.
+   Markup: `#` title, `##` heading, `###` subheading, `-`/`*` bullet, `>`
+   caption, plain line body. Optional `column_widths`, `styles`, and
+   `allow_overlap`.
 4. Omit `folder` so the document lands in Unfiled without an approval card. Use
    a folder only if the user asks; creating outside Unfiled triggers a human
    approval.
@@ -56,12 +51,15 @@ zoomable notes, or a mind-map-like layout that the user will open with ZooUI
 7. Do not claim to have written a filesystem path, run Python, or run
    `make_pzs.py`. The Odysseus agent has no shell/Python/filesystem tools on
    this branch.
-8. For very large or non-ASCII boards, you may point the user at the optional
-   local helper `scripts/make_pzs.py` to run on the host; the server-side spec
-   mode is the primary path.
+8. Use the advanced `objects` form only when the user needs pixel-precise
+   placement; it is token-heavy. See the reference for that form.
 
 ## Pitfalls
 
+- Prefer the compact `header`/`columns` outline. It is far cheaper in tokens
+  than the full object graph and lets the server handle stacking and wrapping.
+- Do not load the 15 KB format reference for a normal text board. Load it only
+  for the advanced `objects` form, custom coordinates, or debugging.
 - This spec mode is **text-only**. It emits only `StringMediaObject`; do not use
   it for images, SVG, or PDF unless you deliberately extend the builder.
 - The agent has **no shell/Python/filesystem tools** on this branch. Do not
@@ -124,93 +122,32 @@ zoomable notes, or a mind-map-like layout that the user will open with ZooUI
 
 ## Reference
 
-**Coordinate model**
-
-A `.pzs` file stores world coordinates and a camera. The relationship is:
-
-```
-screen_x = origin_x + pos_x * 2**scene_zoom
-screen_y = origin_y + pos_y * 2**scene_zoom
-font_pt  = 24 * 2**(scene_zoom + object_zoom)
-```
-
-With `scene.zoom = 0` and `scene.origin = [0, 0]`, screen pixels and raw PZS
-positions are identical. That is the recommended authoring mode. The builder
-converts screen `x`/`y` into world `pos` values internally, so the camera can be
-changed later without rewriting the layout.
-
-When ZooUI itself saves a scene, it normalizes the header's camera to its
-standard 1280×720 viewport. The viewport size itself is not stored. When the
-scene is opened, ZooUI applies the saved camera and animates into it from 5
-zoom levels out.
-
-**Text-only PZS format**
-
-```
-<scene_zoom>\t<origin_x>\t<origin_y>[\t<home_zoom>\t<home_origin_x>\t<home_origin_y>]
-StringMediaObject\tstring:RRGGBB:<URL-encoded text>\t<object_zoom>\t<pos_x>\t<pos_y>
-```
-
-- Fields are whitespace-separated; ZooUI writes tabs.
-- No blank lines, no comments. A blank line or an extra/fewer field aborts the
-  load.
-- `RRGGBB` must be exactly six hex digits.
-- The text may contain newlines after URL decoding; `%0A` becomes a rendered
-  line break.
-- `pos` is the top-left corner in world coordinates.
-
-**Server-side spec mode**
-
-The primary path is the `make_library_file` spec mode. The server imports the
-same builder as the optional local CLI, so coordinates, wrapping, and encoding
-are exact.
+**Compact outline mode (preferred)**
 
 ```make_library_file
-{"name": "starter-board.pzs", "spec": {"scene": {"zoom": 0, "origin": [0, 0], "home": true}, "defaults": {"color": "ffffff", "size_pt": 24, "wrap_px": 1088}, "objects": [{"type": "column", "x": 80, "y": 60, "spacing_px": 20, "items": [{"text": "Title", "size_pt": 56}, {"text": "Body", "size_pt": 24, "color": "d0d0d0"}]}]}}
+{"name": "starter-board.pzs", "spec": {"header": "# Title\nSubtitle\n\nIntro paragraph...", "columns": ["## Column 1\n- item\n- item", "## Column 2\n- item\n- item"], "column_gap": 20}}
 ```
 
-Spec schema:
+- `header`: full-width markdown-ish block at the top.
+- `columns`: array of markdown-ish strings, placed side-by-side with equal widths.
+- `outline`: single-column shortcut; use instead of `header`/`columns`.
+- Markup: `#` title, `##` heading, `###` subheading, `-`/`*` bullet, `>` caption,
+  plain line body. Blank lines add a small paragraph gap.
+- Optional: `column_gap` (default 20), `column_widths` (one width per column),
+  `styles` (override `title`/`h2`/`h3`/`bullet`/`caption`/`body` size/color), and
+  `allow_overlap` (default false).
+- `scene`/`canvas`/`defaults` are optional; the defaults are a 1280×720 canvas
+  with an 80px margin. The server wraps each line to its column width and
+  stacks items with safe spacing.
+- Overlapping text boxes are rejected unless `allow_overlap` is true.
 
-```json
-{
-  "scene": {"zoom": 0, "origin": [0, 0], "home": true},
-  "canvas": {"width": 1280, "height": 720, "margin": 80},
-  "defaults": {
-    "color": "ffffff",
-    "size_pt": 24,
-    "wrap_px": 1088,
-    "spacing_px": 20
-  },
-  "objects": [
-    {
-      "type": "column",
-      "x": 80,
-      "y": 60,
-      "spacing_px": 20,
-      "items": [
-        {"text": "Title", "size_pt": 56},
-        {"text": "Body text", "size_pt": 24, "color": "d0d0d0"},
-        {"text": "First item", "size_pt": 18, "color": "bbbbbb"},
-        {"text": "Second item", "size_pt": 18, "color": "bbbbbb"}
-      ]
-    }
-  ]
-}
-```
+**Advanced object mode**
 
-- `x`, `y`: screen pixels of the text top-left at the saved camera.
-- `pos`: optional `[world_x, world_y]` escape hatch; bypasses the screen→world
-  conversion.
-- `size_pt`: target on-screen font point size. The builder computes object zoom.
-- `color`: `RGB` or `RRGGBB`, with or without `#`.
-- `wrap_px`: optional per-object wrap width in screen pixels. Defaults to
-  `canvas.width - 2*margin`; use `false` to disable wrapping.
-- `center_x` / `right_x`: optional alignment anchors; they use estimated font
-  metrics. Use left-aligned `x` when exact placement matters.
-- `column`: layout-only. Items stack vertically with `spacing_px`; each item may
-  override `x`, `y`, `size_pt`, `color`, `wrap_px`, or `advance_px`.
-- `allow_overlap`: default `false`. Overlapping text boxes are rejected; set it
-  to `true` only for intentional layered text.
+Use `objects` only for pixel-precise layouts. It uses `scene`, `canvas`,
+`defaults`, and `objects` with `text`/`column` items (`x`, `y`, `pos`,
+`size_pt`, `color`, `wrap_px`, `center_x`/`right_x`, `allow_overlap`). See
+`reference/zooui-pzs-format.md`. It is token-heavy; do not use it for a normal
+board.
 
 **Optional local helper (host-only)**
 
@@ -225,48 +162,35 @@ python3 data/skills/general/create-zooui-pzs-scene-files/scripts/make_pzs.py \
 ```
 
 The CLI and the server import the same builder (`src/pzs_builder.py`), so the
-output is identical.
+output is identical. The bundled `scripts/demo_outline_spec.json` is a compact
+header + columns example.
 
 **Worked example**
 
 Spec:
 
 ```json
-{
-  "scene": {"zoom": 0, "origin": [0, 0], "home": true},
-  "defaults": {"color": "ffffff", "size_pt": 24, "wrap_px": 1088},
-  "objects": [
-    {
-      "type": "column",
-      "x": 80,
-      "y": 60,
-      "spacing_px": 20,
-      "items": [
-        {"text": "ZooUI Text Board", "size_pt": 56},
-        {"text": "A generated text-only scene", "size_pt": 24, "color": "9fd67a"}
-      ]
-    }
-  ]
-}
+{"name": "starter-board.pzs", "spec": {"outline": "# ZooUI Text Board\nA generated text-only scene"}}
 ```
 
 Create the Library document:
 
 ```make_library_file
-{"name": "starter-board.pzs", "spec": {"scene": {"zoom": 0, "origin": [0, 0], "home": true}, "defaults": {"color": "ffffff", "size_pt": 24, "wrap_px": 1088}, "objects": [{"type": "column", "x": 80, "y": 60, "spacing_px": 20, "items": [{"text": "ZooUI Text Board", "size_pt": 56}, {"text": "A generated text-only scene", "size_pt": 24, "color": "9fd67a"}]}]}}
+{"name": "starter-board.pzs", "spec": {"outline": "# ZooUI Text Board\nA generated text-only scene"}}
 ```
 
 The stored document content starts with:
 
 ```
 0	0	0	0	0	0
-StringMediaObject	string:ffffff:ZooUI%20Text%20Board	1.22239242134	80	60
-StringMediaObject	string:9fd67a:A%20generated%20text-only%20scene	0	80	189.2
+StringMediaObject	string:ffffff:ZooUI%20Text%20Board	1.22239242134	80	80
+StringMediaObject	string:d0d0d0:A%20generated%20text-only%20scene	0	80	201.2
 ```
 
 `1.22239242134 = log2(56/24)`, so the first string renders at 56pt on screen.
-The column places the subtitle at `189.2`, computed from the title's line height
-plus `spacing_px`, so the two cannot overlap.
+The `outline` form is a single full-width column: the title starts at the
+default margin (`80`) and the body is placed at `201.2`, computed from the
+title's line height plus stack spacing.
 
 Verify with `read_library_file name="starter-board.pzs"`, then Export it from
 the Library and open the downloaded file in ZooUI.

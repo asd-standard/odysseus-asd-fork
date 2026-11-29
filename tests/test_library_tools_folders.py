@@ -337,3 +337,20 @@ async def test_make_library_file_pzs_spec_allows_intentional_overlap():
     assert out["exit_code"] == 0
     assert "overlaps" in out["output"]
     assert "column block" in out["output"]
+
+
+async def test_make_library_file_pzs_compact_outline():
+    spec = {
+        "header": "# Compact Board\nSubtitle",
+        "columns": ["## Left\n- a", "## Right\n- b"],
+    }
+    out = await _call_make({"name": "compact.pzs", "spec": spec})
+    assert out["exit_code"] == 0, out
+    assert "Generated 6 PZS object(s)" in out["output"]
+
+    read = await _call_read({"name": "compact.pzs"})
+    assert read["exit_code"] == 0
+    output = read["output"]
+    assert "StringMediaObject" in output
+    assert "Compact%20Board" in output
+    assert "Left" in output and "Right" in output

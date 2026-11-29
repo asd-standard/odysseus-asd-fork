@@ -258,6 +258,18 @@ of the viewport. Zoom levels are adjusted by the same scale factor.
 
 ## 5. Authoring recipes
 
+### Compact outline mode (preferred for text boards)
+
+The `make_library_file` spec mode accepts a compact outline:
+
+```json
+{"header": "# Title\nSubtitle\n\nBody...", "columns": ["## Column 1\n- item", "## Column 2\n- item"]}
+```
+
+Markup: `#` title, `##` heading, `###` subheading, `-`/`*` bullet, `>` caption,
+plain line body. The server computes column widths, positions, wrapping, and
+spacing. Use the object recipes below only for pixel-precise layouts.
+
 ### Simplest: screen coordinates equal world coordinates
 
 Write a 3-field header:

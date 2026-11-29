@@ -1,0 +1,14 @@
+{
+  "scene": {
+    "zoom": 0.0,
+    "origin": [0.0, 0.0],
+    "home": true
+  },
+  "header": "# ZooUI Compact Board\nA generated text-only scene\n\nThis outline uses one full-width header and three columns. The server computes the coordinates, wrapping, and spacing; the agent only writes the content.",
+  "columns": [
+    "## Coordinates\n- x/y are handled by the server\n- No manual layout math\n- No overlap retries",
+    "## Styles\n- # title\n- ## heading\n- ### subheading\n- - bullet\n- > caption\n- plain body",
+    "## Delivery\n- Saved as a Library document\n- Export it to get the .pzs file\n- Open the file in ZooUI"
+  ],
+  "column_gap": 20
+}

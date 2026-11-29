@@ -385,7 +385,7 @@ _DOMAIN_RULES = {
 - Use `list_library_files` to discover what's available; filter by keyword when the user names a specific document.
 - Use `list_library_files folder=<name|id>` to list a folder's contents; with no folder it shows folders + unfiled documents.
 - Use `read_library_file folder=<name|id>` to read EVERY document in a folder in one call; use `name=` for a single document.
-- Use `make_library_file` to create a new document in the library. Omit `folder` to land in 'Unfiled documents', or pass `folder=<id|path|name>` to create it directly in a folder. Creating outside Unfiled needs explicit human approval through the card shown in chat. For a ZooUI `.pzs` scene, name it `<name>.pzs` and pass a `spec` object instead of `content`; the server generates the PZS text (coordinates, wrapping, URL encoding). Export the document from the Library to get the real file.
+- Use `make_library_file` to create a new document in the library. Omit `folder` to land in 'Unfiled documents', or pass `folder=<id|path|name>` to create it directly in a folder. Creating outside Unfiled needs explicit human approval through the card shown in chat. For a ZooUI `.pzs` scene, name it `<name>.pzs` and pass a `spec` object instead of `content`; cite the compact `header`+`columns` form first (use `objects` only for pixel-precise layouts). The server generates the PZS text (coordinates, wrapping, URL encoding). Export the document from the Library to get the real file.
 - Use `manage_documents action=move` with `document_id` (or a unique `title`) and `folder=<id|path|name>` (or `folder='unfiled'`) to move a file between folders. Every move needs explicit human approval through the card shown in chat.
 - Use `manage_library_folders` to create, move, or rename folders (`action=create|move|rename`). Parent/destination args accept an id, path like 'Work/Reports', or unique name; `unfiled`/`root` means the library root. Every folder action needs explicit human approval through the card shown in chat.
 - These tools work with the document library; do not use any other tool to find or organize library documents.""",
@@ -496,13 +496,13 @@ Read a non-image file attached to this chat when its inline text was truncated o
 """,
     "make_library_file": """\
 ```make_library_file
-{"name": "my-notes.md", "content": "<full file body>"}
+{"name": "board.pzs", "spec": {"header": "# Title\\nSubtitle\\n\\nIntro...", "columns": ["## Col 1\\n- item\\n- item", "## Col 2\\n- item"]}}
 ```
-Or, for a generated ZooUI `.pzs` scene:
-```make_library_file
-{"name": "board.pzs", "spec": {"scene": {"zoom": 0, "origin": [0, 0], "home": true}, "objects": [{"text": "Title", "x": 80, "y": 60, "size_pt": 56}, {"text": "Body", "x": 80, "y": 160, "size_pt": 24, "color": "d0d0d0"}]}}
-```
-Create a new document in the library. Takes a simple filename (no path separators; just the name, e.g. 'notes.md', 'report.txt', or 'board.pzs'). Use `content` for a literal text body, or `spec` for a `.pzs` filename. In spec mode the server generates the PZS text — world coordinates, wrapping, and URL encoding — and stores it as a Library document; do not hand-encode. Spec keys: `scene {zoom, origin, home}`, `canvas {width, height, margin}`, `defaults {color, size_pt, wrap_px, spacing_px}`, `objects [{type:'text'|'column', text, x, y, size_pt, color, wrap_px, items}]`, and `allow_overlap` (default false). Prefer `column` blocks for stacked text. Overlapping text boxes are rejected unless `allow_overlap` is true. With no `folder` the document lands in 'Unfiled documents'; pass `folder` (an id, a full path like 'Work/Reports', or a unique folder name) to file it directly in that folder. Creating in a real folder is a human-authorised boundary: the turn pauses with an approval card naming the destination, and the action runs only after the user clicks Allow once. The document then appears immediately in list_library_files and is readable by read_library_file. Export a `.pzs` document from the Library to get a real file. Only creates text documents — cannot create PDFs, images, or binary files.""",
+Create a new document in the library. Takes a simple filename (no path separators; e.g. 'notes.md', 'report.txt', 'board.pzs'). Use `content` for a literal text body, or `spec` for a `.pzs` filename. In spec mode the server generates the PZS text — coordinates, wrapping, URL encoding — and stores it as a Library document; do not hand-encode.
+
+Compact outline (preferred): `header` + `columns`, or `outline` for one column. Markup: `#` title, `##` heading, `###` subheading, `-`/`*` bullet, `>` caption, plain line body. Optional `column_gap`, `column_widths`, `styles`, and `allow_overlap`. Advanced pixel-precise layouts use `objects` (see the create-zooui-pzs-scene-files skill/reference); prefer the compact form to save tokens. Overlapping text boxes are rejected unless `allow_overlap` is true.
+
+With no `folder` the document lands in 'Unfiled documents'; pass `folder` (id, full path like 'Work/Reports', or unique name) to file it directly there. Creating in a real folder needs human approval through the card shown in chat. The document appears immediately in list_library_files and read_library_file. Export a `.pzs` document from the Library to get a real file. Only creates text documents — no PDFs, images, or binary files.""",
 
     "manage_library_folders": """\
 ```manage_library_folders

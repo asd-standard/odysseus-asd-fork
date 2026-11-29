@@ -33,6 +33,27 @@ DEFAULT_LINE_HEIGHT_FACTOR = 1.95
 DEFAULT_SPACING_PX = 20.0
 OVERLAP_LINE_FACTOR = 1.95
 OVERLAP_CHAR_FACTOR = 0.68
+
+# Compact-outline style palette. `styles` in the spec can override any entry.
+COMPACT_STYLES: Dict[str, Dict[str, Any]] = {
+    "title": {"size_pt": 56.0, "color": "ffffff"},
+    "h2": {"size_pt": 28.0, "color": "ffd166"},
+    "h3": {"size_pt": 22.0, "color": "d0d0d0"},
+    "bullet": {"size_pt": 18.0, "color": "d0d0d0"},
+    "caption": {"size_pt": 16.0, "color": "9a9a9a"},
+    "body": {"size_pt": 20.0, "color": "d0d0d0"},
+}
+COMPACT_KEYS = (
+    "header",
+    "outline",
+    "columns",
+    "column_widths",
+    "column_gap",
+    "column_spacing",
+    "stack_spacing",
+    "paragraph_gap",
+    "styles",
+)
 KNOWN_CLASSES = {
     "StringMediaObject",
     "TiledMediaObject",
@@ -505,6 +526,246 @@ def _append_overlap_warnings(ctx: Context) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Compact outline mode
+# ---------------------------------------------------------------------------
+
+
+def _is_compact_spec(spec: Dict[str, Any]) -> bool:
+    return any(key in spec for key in ("header", "outline", "columns"))
+
+
+def _resolve_compact_styles(raw: Any) -> Dict[str, Dict[str, Any]]:
+    styles = {name: dict(value) for name, value in COMPACT_STYLES.items()}
+    if raw is None:
+        return styles
+    if not isinstance(raw, dict):
+        raise SpecError("styles: expected an object")
+    for name, override in raw.items():
+        if name not in styles:
+            raise SpecError(
+                f"styles.{name}: unknown style; expected one of {', '.join(sorted(styles))}"
+            )
+        if not isinstance(override, dict):
+            raise SpecError(f"styles.{name}: expected an object")
+        if "size_pt" in override:
+            size = _as_float(override["size_pt"], f"styles.{name}.size_pt")
+            if size <= 0:
+                raise SpecError(f"styles.{name}.size_pt: must be > 0")
+            styles[name]["size_pt"] = size
+        if "color" in override:
+            styles[name]["color"] = _normalize_color(override["color"], f"styles.{name}.color")
+    return styles
+
+
+def _parse_outline(
+    text: str,
+    wrap_px: float,
+    styles: Dict[str, Dict[str, Any]],
+    line_factor: float,
+    paragraph_gap: float,
+    char_factor: float,
+) -> List[Dict[str, Any]]:
+    """Turn markdown-ish lines into column items.
+
+    ``#`` title, ``##`` heading, ``###`` subheading, ``-``/``*`` bullet,
+    ``>`` caption, plain line body. Blank lines add a small paragraph gap.
+    Text is wrapped here so the header-height estimate and the actual column
+    layout agree.
+    """
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    items: List[Dict[str, Any]] = []
+    blank_lines = 0
+    for raw_line in lines:
+        stripped = raw_line.strip()
+        if not stripped:
+            blank_lines += 1
+            continue
+        if items and blank_lines:
+            extra = min(blank_lines, 2) * paragraph_gap
+            previous = items[-1]
+            previous["_extra_gap"] = previous.get("_extra_gap", 0.0) + extra
+        blank_lines = 0
+
+        style_name = "body"
+        content = stripped
+        if content.startswith("### "):
+            style_name, content = "h3", content[4:].strip()
+        elif content.startswith("## "):
+            style_name, content = "h2", content[3:].strip()
+        elif content.startswith("# "):
+            style_name, content = "title", content[2:].strip()
+        elif content.startswith("- ") or content.startswith("* "):
+            style_name, content = "bullet", content[2:].strip()
+        elif content.startswith("> "):
+            style_name, content = "caption", content[2:].strip()
+        if not content:
+            raise SpecError("outline: empty text after a markup marker")
+
+        style = styles[style_name]
+        wrapped = _wrap_text(content, style["size_pt"], wrap_px, char_factor)
+        items.append(
+            {
+                "text": wrapped,
+                "size_pt": style["size_pt"],
+                "color": style["color"],
+                "wrap_px": wrap_px,
+            }
+        )
+
+    if not items:
+        return items
+    # A trailing blank line only adds bottom padding; drop it from the last item.
+    items[-1].pop("_extra_gap", None)
+    for item in items:
+        extra = item.pop("_extra_gap", 0.0)
+        if extra:
+            height = estimate_height(item["text"], item["size_pt"], line_factor)
+            item["advance_px"] = height + extra
+    return items
+
+
+def _stack_height(items: List[Dict[str, Any]], spacing: float, line_factor: float) -> float:
+    if not items:
+        return 0.0
+    total = 0.0
+    for index, item in enumerate(items):
+        advance = item.get("advance_px")
+        if advance is None:
+            advance = estimate_height(item["text"], item["size_pt"], line_factor)
+        total += _as_float(advance, "advance_px")
+        if index != len(items) - 1:
+            total += spacing
+    return total
+
+
+def _expand_compact_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
+    if "objects" in spec:
+        raise SpecError("compact spec: use either header/outline/columns or objects, not both")
+
+    canvas = spec.get("canvas") or {}
+    if not isinstance(canvas, dict):
+        raise SpecError("canvas: expected an object")
+    canvas_w = _as_float(canvas.get("width", 1280.0), "canvas.width")
+    margin = _as_float(canvas.get("margin", 80.0), "canvas.margin")
+
+    defaults = spec.get("defaults") or {}
+    if not isinstance(defaults, dict):
+        raise SpecError("defaults: expected an object")
+    line_factor = _as_float(
+        defaults.get("line_height_factor", DEFAULT_LINE_HEIGHT_FACTOR),
+        "defaults.line_height_factor",
+    )
+    char_factor = _as_float(
+        defaults.get("char_width_factor", 0.65), "defaults.char_width_factor"
+    )
+    if char_factor <= 0:
+        raise SpecError("defaults.char_width_factor: must be > 0")
+
+    column_gap = _as_float(spec.get("column_gap", 20.0), "column_gap")
+    column_spacing = _as_float(spec.get("column_spacing", 24.0), "column_spacing")
+    stack_spacing = _as_float(spec.get("stack_spacing", 12.0), "stack_spacing")
+    paragraph_gap = _as_float(spec.get("paragraph_gap", 8.0), "paragraph_gap")
+    if min(column_gap, column_spacing, stack_spacing, paragraph_gap) < 0:
+        raise SpecError("compact spec: gaps and spacing must be >= 0")
+
+    styles = _resolve_compact_styles(spec.get("styles"))
+
+    header_text = spec.get("header")
+    outline_text = spec.get("outline")
+    columns = spec.get("columns")
+    if outline_text is not None:
+        if header_text is not None or columns is not None:
+            raise SpecError("compact spec: use either outline or header/columns, not both")
+        header_text = outline_text
+        columns = []
+    if header_text is None and columns is None:
+        raise SpecError("compact spec: expected header, outline, or columns")
+    if header_text is not None and not isinstance(header_text, str):
+        raise SpecError("header: expected a string")
+    if columns is None:
+        columns = []
+    if not isinstance(columns, list):
+        raise SpecError("columns: expected a list of strings")
+    if any(not isinstance(column, str) for column in columns):
+        raise SpecError("columns: each entry must be a string")
+
+    full_width = canvas_w - 2 * margin
+    if full_width <= 0:
+        raise SpecError("canvas: margin leaves no drawing width")
+
+    header_items = (
+        _parse_outline(
+            header_text,
+            full_width,
+            styles,
+            line_factor,
+            paragraph_gap,
+            char_factor,
+        )
+        if header_text
+        else []
+    )
+    header_height = _stack_height(header_items, stack_spacing, line_factor)
+    columns_y = margin + (header_height + column_spacing if header_items else 0.0)
+
+    count = len(columns)
+    if count:
+        raw_widths = spec.get("column_widths")
+        if raw_widths is not None:
+            if not isinstance(raw_widths, list) or len(raw_widths) != count:
+                raise SpecError("column_widths: expected one width per column")
+            widths = [_as_float(width, f"column_widths[{i}]") for i, width in enumerate(raw_widths)]
+            if any(width <= 0 for width in widths):
+                raise SpecError("column_widths: each width must be > 0")
+        else:
+            available = canvas_w - 2 * margin - column_gap * (count - 1)
+            if available <= 0:
+                raise SpecError("columns: the requested columns do not fit the canvas")
+            widths = [available / count] * count
+        xs = [margin + sum(widths[:i]) + column_gap * i for i in range(count)]
+        if xs[-1] + widths[-1] > canvas_w - margin + 0.5:
+            raise SpecError("column_widths + column_gap exceed the canvas width")
+    else:
+        widths = []
+        xs = []
+
+    objects: List[Dict[str, Any]] = []
+    if header_items:
+        objects.append(
+            {
+                "type": "column",
+                "x": margin,
+                "y": margin,
+                "spacing_px": stack_spacing,
+                "items": header_items,
+            }
+        )
+    for x, width, column_text in zip(xs, widths, columns):
+        items = _parse_outline(
+            column_text, width, styles, line_factor, paragraph_gap, char_factor
+        )
+        if not items:
+            continue
+        objects.append(
+            {
+                "type": "column",
+                "x": x,
+                "y": columns_y,
+                "spacing_px": stack_spacing,
+                "items": items,
+            }
+        )
+    if not objects:
+        raise SpecError("compact spec: no text content")
+
+    expanded = dict(spec)
+    expanded["objects"] = objects
+    for key in COMPACT_KEYS:
+        expanded.pop(key, None)
+    return expanded
+
+
+# ---------------------------------------------------------------------------
 # Public build / verify
 # ---------------------------------------------------------------------------
 
@@ -513,6 +774,8 @@ def build_pzs(spec: Dict[str, Any]) -> Tuple[str, List[str]]:
     """Return ``(pzs_text, warnings)`` from a parsed JSON spec."""
     if not isinstance(spec, dict):
         raise SpecError("top level: expected a JSON object")
+    if _is_compact_spec(spec):
+        spec = _expand_compact_spec(spec)
 
     scene_zoom, origin, home = _scene_camera(spec)
 

@@ -135,3 +135,69 @@ def test_column_stacking_handles_multiline_text():
     }
     _content, warnings = build_pzs(spec)
     assert not any("overlaps" in warning for warning in warnings)
+
+
+def test_build_compact_outline_header_and_columns():
+    spec = {
+        "scene": {"zoom": 0, "origin": [0, 0], "home": True},
+        "canvas": {"width": 1280, "height": 720, "margin": 80},
+        "header": "# Compact Board\nSubtitle\n\nIntro paragraph.",
+        "columns": ["## Left\n- a\n- b", "## Right\n- c\n- d"],
+        "column_gap": 20,
+    }
+    content, warnings = build_pzs(spec)
+    assert warnings == []
+    problems, summary = verify_pzs(content)
+    assert problems == []
+
+    texts = [item["text"] for item in summary]
+    assert "Compact Board" in texts
+    assert "Left" in texts and "Right" in texts
+    title = next(item for item in summary if item["text"] == "Compact Board")
+    left = next(item for item in summary if item["text"] == "Left")
+    right = next(item for item in summary if item["text"] == "Right")
+    assert title["screen"][1] < left["screen"][1]
+    assert left["screen"][0] < right["screen"][0]
+
+
+def test_build_compact_outline_single_column():
+    spec = {"outline": "# Title\nBody text"}
+    content, warnings = build_pzs(spec)
+    assert warnings == []
+    problems, summary = verify_pzs(content)
+    assert problems == []
+    assert summary[0]["text"] == "Title"
+    assert summary[0]["screen"] == (80.0, 80.0)
+
+
+def test_compact_styles_override():
+    spec = {
+        "outline": "# Title\nBody",
+        "styles": {"body": {"size_pt": 12, "color": "00ff00"}},
+    }
+    content, warnings = build_pzs(spec)
+    assert warnings == []
+    problems, summary = verify_pzs(content)
+    assert problems == []
+    body = next(item for item in summary if item["text"] == "Body")
+    assert body["size_pt"] == pytest.approx(12.0)
+    assert "string:00ff00:Body" in content
+
+
+def test_compact_spec_rejects_objects():
+    with pytest.raises(SpecError, match="either header/outline/columns or objects"):
+        build_pzs({"columns": ["# A"], "objects": []})
+
+
+def test_compact_spec_rejects_bad_column_widths():
+    with pytest.raises(SpecError, match="column_widths"):
+        build_pzs({"columns": ["# A", "# B"], "column_widths": [400]})
+
+    with pytest.raises(SpecError, match="exceed the canvas width"):
+        build_pzs(
+            {
+                "columns": ["# A", "# B"],
+                "column_widths": [800, 800],
+                "column_gap": 20,
+            }
+        )
