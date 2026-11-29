@@ -1,7 +1,7 @@
 ---
 name: create-zooui-pzs-scene-files
-description: Create a Markdown `.board.md` outline in the Library, then convert it locally to a ZooUI `.pzs` scene with pzs_from_outline.py. Covers front matter, `===` columns, per-line spatial/style directives, camera settings, and the local validation/feedback loop.
-version: 2.0.0
+description: Create a Markdown `.board.md` outline in the Library, validate it with pzs_board_parser, then convert it locally with pzs_from_outline to a ZooUI `.pzs` scene. Covers front matter, `===` columns, per-line spatial/style directives, camera settings, and the local validation/feedback loop.
+version: 2.1.0
 category: general
 tags: [zooui, pzs, scene-authoring, markdown, coordinates, text-board]
 status: published
@@ -52,7 +52,10 @@ keeps the agent's token cost to a single `make_library_file` call.
    or make follow-up tool calls to "verify" it. Tell the user:
 
    > Export `<slug>.board.md` from the Library, then run:
-   > `python3 data/personal_docs/pzs_from_outline.py <slug>.board.md`
+   > `pzs_from_outline <slug>.board.md`
+   > If the command is not installed yet, run
+   > `data/personal_docs/install_cli.sh` once (or use
+   > `python3 data/personal_docs/pzs_from_outline.py <slug>.board.md`).
    > This writes `<slug>.pzs` next to the exported file. Open that in ZooUI →
    > File → Open Scene.
 
@@ -166,19 +169,40 @@ omit both and let the column stack it.
 
 ## Local build and feedback loop
 
-The user runs this from the Odysseus repo root:
+Install the commands once from the Odyssey repo:
 
 ```bash
+data/personal_docs/install_cli.sh
+```
+
+This links `pzs_board_parser`, `pzs_from_outline`, and `pzs_parser` into
+`~/.local/bin` (or `${XDG_BIN_HOME}`). If that directory is not on `PATH`, add
+it to the shell profile. The symlinks point into the repo, so re-run the
+installer after moving the repository.
+
+Then run these from any directory:
+
+```bash
+# Validate the Markdown outline before building
+pzs_board_parser <slug>.board.md
+
 # Default output: strip .board.md -> <slug>.pzs
-python3 data/personal_docs/pzs_from_outline.py <slug>.board.md
+pzs_from_outline <slug>.board.md
 
 # Explicit output, overwrite, validate only
-python3 data/personal_docs/pzs_from_outline.py <slug>.board.md -o <slug>.pzs --force
-python3 data/personal_docs/pzs_from_outline.py <slug>.board.md --check --strict
+pzs_from_outline <slug>.board.md -o <slug>.pzs --force
+pzs_from_outline <slug>.board.md --check --strict
 
 # Allow intentional layered text
-python3 data/personal_docs/pzs_from_outline.py <slug>.board.md --allow-overlap
+pzs_from_outline <slug>.board.md --allow-overlap
 ```
+
+`pzs_board_parser` is read-only. It prints the front matter, every block and
+item with its **source line number**, the resolved style/size/color/wrap and
+position, then runs the shared builder to report warnings. It exits 1 if the
+outline is malformed, has blocking overlap, or has warnings under `--strict`.
+Use `--json` for a machine-readable report and `--pzs` to print the generated
+PZS to stdout.
 
 The build script prints a header/camera/object summary and the builder's
 warnings. It refuses overlapping text by default and suggests concrete `x`/`y`
@@ -188,7 +212,7 @@ For a detailed report of the generated PZS (actual object indices, screen
 positions, estimated boxes, visibility, and pairwise overlaps):
 
 ```bash
-python3 data/personal_docs/pzs_parser.py <slug>.pzs --verbose
+pzs_parser <slug>.pzs --verbose
 ```
 
 Feed that output back to the agent, not just "it failed". The agent should map
@@ -199,9 +223,12 @@ suggested spacing or position change. If the viewport is not 1280×720, add
 The parser is also available for structural checks:
 
 ```bash
-python3 data/personal_docs/pzs_parser.py <slug>.pzs --verify --strict
-python3 data/personal_docs/pzs_parser.py <slug>.pzs --json
+pzs_parser <slug>.pzs --verify --strict
+pzs_parser <slug>.pzs --json
 ```
+
+If the commands are not installed, replace `pzs_*` with
+`python3 data/personal_docs/pzs_*.py` from the repo root.
 
 ## Optional fallback: Library-stored `.pzs` spec
 
@@ -266,9 +293,10 @@ The agent's verification is limited to the single `make_library_file` result:
 
 The user/script verifies the actual scene:
 
-- `pzs_from_outline.py` exits 0 and writes `<slug>.pzs`.
-- `pzs_parser.py <slug>.pzs --verify --strict` reports no warnings/errors.
-- `pzs_parser.py <slug>.pzs --verbose` shows `visible=True`, no `overlap
+- `pzs_board_parser <slug>.board.md` exits 0 and shows `ok: outline is valid`.
+- `pzs_from_outline <slug>.board.md` exits 0 and writes `<slug>.pzs`.
+- `pzs_parser <slug>.pzs --verify --strict` reports no warnings/errors.
+- `pzs_parser <slug>.pzs --verbose` shows `visible=True`, no `overlap
   warnings`, and sensible `screen`/`pt`/`est` values.
 - Opening the file in ZooUI shows readable text with no clipping or collisions.
 
@@ -283,8 +311,9 @@ Create the board:
 Then stop and tell the user:
 
 ```bash
-python3 data/personal_docs/pzs_from_outline.py starter-board.board.md
-python3 data/personal_docs/pzs_parser.py starter-board.pzs --verbose
+pzs_board_parser starter-board.board.md
+pzs_from_outline starter-board.board.md
+pzs_parser starter-board.pzs --verbose
 ```
 
 The output starts with a 6-field camera header (`scene_zoom origin_x origin_y
@@ -297,9 +326,15 @@ object zoom from the requested point size and handles URL encoding.
 - `reference/zooui-pzs-format.md` — complete PZS file format, media-ID rules,
   coordinate derivation, visibility thresholds, and source references. Load it
   only for advanced `objects` layouts or debugging.
-- `data/personal_docs/pzs_from_outline.py` — local Markdown → PZS build script.
+- `data/personal_docs/pzs_board_parser.py` — local `.board.md` validator and
+  inspector (`pzs_board_parser`): front matter, line-numbered blocks/items, and
+  builder warnings without writing a file.
+- `data/personal_docs/pzs_from_outline.py` — local Markdown → PZS build script
+  (`pzs_from_outline`).
 - `data/personal_docs/pzs_parser.py` — local structural parser, verifier,
-  clusterer, and `--verbose` layout/overlap report.
+  clusterer, and `--verbose` layout/overlap report (`pzs_parser`).
+- `data/personal_docs/install_cli.sh` — links all three commands into
+  `${XDG_BIN_HOME:-~/.local/bin}`.
 - `src/pzs_builder.py` — shared builder used by the local script and the
   optional `make_library_file` spec mode.
 - `read-and-summarize-pzs-spatial-boards` — parse, verify, and summarize

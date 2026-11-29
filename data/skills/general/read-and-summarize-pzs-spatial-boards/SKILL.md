@@ -1,7 +1,7 @@
 ---
 name: read-and-summarize-pzs-spatial-boards
 description: Read, parse, verify, and summarize ZooUI .pzs spatial boards: decode 3/6-field camera headers and 5-field object records, URL-decode string/SVG payloads, and cluster notes around PDF anchors by scene-coordinate proximity.
-version: 2.0.3
+version: 2.0.4
 category: general
 tags: [pzs, zooui, spatial-canvas, parsing, verification, clustering]
 status: published
@@ -129,15 +129,19 @@ line N: <ClassName> <URL-encoded media_id> <object_zoom> <pos_x> <pos_y>
 **Optional local parser (host-only)**
 
 The agent cannot run Python on this branch. The reviewed parser lives at
-`data/personal_docs/pzs_parser.py` for the user to run directly:
+`data/personal_docs/pzs_parser.py`; `data/personal_docs/install_cli.sh` links it
+as `pzs_parser` for use from any directory:
 
 ```bash
-python3 data/personal_docs/pzs_parser.py board.pzs
-python3 data/personal_docs/pzs_parser.py board.pzs --threshold 25000 --mode nearest
-python3 data/personal_docs/pzs_parser.py board.pzs --json
-python3 data/personal_docs/pzs_parser.py board.pzs --verify --strict
-python3 data/personal_docs/pzs_parser.py board.pzs --verbose
+pzs_parser board.pzs
+pzs_parser board.pzs --threshold 25000 --mode nearest
+pzs_parser board.pzs --json
+pzs_parser board.pzs --verify --strict
+pzs_parser board.pzs --verbose
 ```
+
+If the command is not installed, use
+`python3 data/personal_docs/pzs_parser.py board.pzs` from the repo root.
 
 - `--mode nearest` (default): attach each note/image to its nearest PDF anchor
   within the threshold; deduplicate by text/path per cluster.

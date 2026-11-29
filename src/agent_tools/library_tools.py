@@ -660,7 +660,8 @@ class MakeLibraryFileTool:
         if name.lower().endswith(".board.md"):
             output += (
                 " Next: export it from the Library and run "
-                f"`python3 data/personal_docs/pzs_from_outline.py {name}` "
+                f"`pzs_from_outline {name}` (or "
+                f"`python3 data/personal_docs/pzs_from_outline.py {name}`) "
                 "locally to build the .pzs. Do not read it back or recreate it."
             )
         else:

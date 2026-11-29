@@ -7,7 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from src.pzs_builder import SpecError, build_markdown_outline, verify_pzs
+from src.pzs_builder import (
+    SpecError,
+    build_markdown_outline,
+    parse_markdown_outline,
+    verify_pzs,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -65,6 +70,16 @@ def test_markdown_explicit_zoom_and_position():
     assert exact["screen"] == (100.0, 300.0)
     assert exact["size_pt"] == pytest.approx(48.0)
     assert "string:00ff00:Exact" in content
+
+
+def test_parse_markdown_outline_reports_source_lines():
+    document = parse_markdown_outline(BOARD)
+    assert document["front_matter"]["name"] == "test-board.pzs"
+    assert document["blocks"][0]["start_line"] == 12
+    assert document["blocks"][1]["separator_line"] == 15
+    assert document["blocks"][1]["start_line"] == 16
+    assert document["blocks"][1]["items"][0]["line"] == 16
+    assert document["blocks"][2]["items"][-1]["absolute"] is True
 
 
 def test_markdown_outline_detects_overlap():

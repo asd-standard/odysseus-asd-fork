@@ -868,10 +868,10 @@ def _parse_home(raw: Any) -> Any:
     }
 
 
-def _parse_front_matter(text: str) -> Tuple[Dict[str, str], str]:
+def _parse_front_matter(text: str) -> Tuple[Dict[str, str], str, int]:
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
-        return {}, text
+        return {}, text, 1
     front: Dict[str, str] = {}
     end = None
     for index in range(1, len(lines)):
@@ -887,7 +887,7 @@ def _parse_front_matter(text: str) -> Tuple[Dict[str, str], str]:
         front[key.strip().lower()] = value.strip()
     if end is None:
         raise SpecError("front matter: missing closing ---")
-    return front, "\n".join(lines[end + 1 :])
+    return front, "\n".join(lines[end + 1 :]), end + 2
 
 
 def _parse_attrs(raw: str) -> Dict[str, str]:
@@ -923,17 +923,20 @@ def _parse_markdown_items(
     scene_zoom: float,
     line_factor: float,
     paragraph_gap: float,
+    start_line: int = 1,
+    collect: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     items: List[Dict[str, Any]] = []
     blank_lines = 0
-    for raw_line in lines:
+    for offset, raw_line in enumerate(lines):
+        lineno = start_line + offset
         stripped = raw_line.strip()
         if not stripped:
             blank_lines += 1
             continue
         content, attrs = _split_line_attrs(stripped)
         if not content:
-            raise SpecError("outline: empty text after attributes")
+            raise SpecError(f"line {lineno}: empty text after attributes")
         if items and blank_lines:
             previous = items[-1]
             previous["_extra_gap"] = previous.get("_extra_gap", 0.0) + min(
@@ -942,41 +945,43 @@ def _parse_markdown_items(
         blank_lines = 0
 
         style_name = "body"
+        marker = "body"
         text = content
-        for prefix, name in (
-            ("### ", "h3"),
-            ("## ", "h2"),
-            ("# ", "title"),
-            ("- ", "bullet"),
-            ("* ", "bullet"),
-            ("> ", "caption"),
+        for prefix, name, marker_name in (
+            ("### ", "h3", "###"),
+            ("## ", "h2", "##"),
+            ("# ", "title", "#"),
+            ("- ", "bullet", "-"),
+            ("* ", "bullet", "*"),
+            ("> ", "caption", ">"),
         ):
             if text.startswith(prefix):
                 style_name = name
+                marker = marker_name
                 text = text[len(prefix) :].strip()
                 break
         if not text:
-            raise SpecError("outline: empty text after a markup marker")
+            raise SpecError(f"line {lineno}: empty text after a markup marker")
 
         style = styles[style_name]
         size_pt = style["size_pt"]
         color = style["color"]
         if "zoom" in attrs:
-            zoom = _as_float(attrs["zoom"], f"zoom for {text!r}")
+            zoom = _as_float(attrs["zoom"], f"line {lineno} zoom for {text!r}")
             size_pt = BASE_POINTSIZE * math.exp2(scene_zoom + zoom)
         elif "size" in attrs:
-            size_pt = _as_float(attrs["size"], f"size for {text!r}")
+            size_pt = _as_float(attrs["size"], f"line {lineno} size for {text!r}")
         if size_pt <= 0:
-            raise SpecError(f"outline item {text!r}: size must be > 0")
+            raise SpecError(f"line {lineno}: size must be > 0")
         if "color" in attrs:
-            color = _normalize_color(attrs["color"], f"color for {text!r}")
+            color = _normalize_color(attrs["color"], f"line {lineno} color for {text!r}")
         wrap_px = (
-            _as_float(attrs["width"], f"width for {text!r}")
+            _as_float(attrs["width"], f"line {lineno} width for {text!r}")
             if "width" in attrs
             else width
         )
         if wrap_px <= 0:
-            raise SpecError(f"outline item {text!r}: width must be > 0")
+            raise SpecError(f"line {lineno}: width must be > 0")
 
         item: Dict[str, Any] = {
             "text": text,
@@ -985,8 +990,8 @@ def _parse_markdown_items(
             "wrap_px": wrap_px,
         }
         if "x" in attrs and "y" in attrs:
-            x = _as_float(attrs["x"], f"x for {text!r}")
-            y = _as_float(attrs["y"], f"y for {text!r}")
+            x = _as_float(attrs["x"], f"line {lineno} x for {text!r}")
+            y = _as_float(attrs["y"], f"line {lineno} y for {text!r}")
             align = attrs.get("align", "left").lower()
             if align == "center":
                 item["center_x"] = x
@@ -995,12 +1000,14 @@ def _parse_markdown_items(
             elif align == "left":
                 item["x"] = x
             else:
-                raise SpecError(f"outline item {text!r}: align must be left, center, or right")
+                raise SpecError(
+                    f"line {lineno}: align must be left, center, or right"
+                )
             item["y"] = y
             item["_absolute"] = True
         else:
             if "x" in attrs:
-                x = _as_float(attrs["x"], f"x for {text!r}")
+                x = _as_float(attrs["x"], f"line {lineno} x for {text!r}")
                 align = attrs.get("align", "left").lower()
                 if align == "center":
                     item["center_x"] = x
@@ -1010,14 +1017,33 @@ def _parse_markdown_items(
                     item["x"] = x
                 else:
                     raise SpecError(
-                        f"outline item {text!r}: align must be left, center, or right"
+                        f"line {lineno}: align must be left, center, or right"
                     )
             elif "align" in attrs:
-                raise SpecError(f"outline item {text!r}: align requires x on the line")
+                raise SpecError(f"line {lineno}: align requires x on the line")
             if "y" in attrs:
-                item["y"] = _as_float(attrs["y"], f"y for {text!r}")
+                item["y"] = _as_float(attrs["y"], f"line {lineno} y for {text!r}")
         if "advance" in attrs:
-            item["advance_px"] = _as_float(attrs["advance"], f"advance for {text!r}")
+            item["advance_px"] = _as_float(
+                attrs["advance"], f"line {lineno} advance for {text!r}"
+            )
+        if collect is not None:
+            collect.append(
+                {
+                    "line": lineno,
+                    "marker": marker,
+                    "style": style_name,
+                    "text": text,
+                    "attrs": dict(attrs),
+                    "size_pt": size_pt,
+                    "color": color,
+                    "wrap_px": wrap_px,
+                    "absolute": bool(item.get("_absolute")),
+                    "x": item.get("x", item.get("center_x", item.get("right_x"))),
+                    "y": item.get("y"),
+                    "advance_px": item.get("advance_px"),
+                }
+            )
         items.append(item)
 
     if not items:
@@ -1033,29 +1059,52 @@ def _parse_markdown_items(
     return items
 
 
-def _split_markdown_blocks(body: str) -> List[Tuple[List[str], Dict[str, str]]]:
-    blocks: List[Tuple[List[str], Dict[str, str]]] = []
-    current: List[str] = []
+def _split_markdown_blocks(body: str, body_start_line: int) -> List[Dict[str, Any]]:
+    blocks: List[Dict[str, Any]] = []
+    current_lines: List[str] = []
     current_attrs: Dict[str, str] = {}
-    for line in body.splitlines():
+    current_start = body_start_line
+    separator_line: Optional[int] = None
+    for offset, line in enumerate(body.splitlines()):
+        lineno = body_start_line + offset
         stripped = line.strip()
         if stripped.startswith("==="):
-            blocks.append((current, current_attrs))
-            current = []
+            blocks.append(
+                {
+                    "kind": "header" if not blocks else "column",
+                    "lines": current_lines,
+                    "attrs": current_attrs,
+                    "start_line": current_start,
+                    "separator_line": separator_line,
+                }
+            )
+            current_lines = []
             current_attrs = _parse_attrs(stripped[3:].strip())
+            current_start = lineno + 1
+            separator_line = lineno
         else:
-            current.append(line)
-    blocks.append((current, current_attrs))
+            current_lines.append(line)
+    blocks.append(
+        {
+            "kind": "header" if not blocks else "column",
+            "lines": current_lines,
+            "attrs": current_attrs,
+            "start_line": current_start,
+            "separator_line": separator_line,
+        }
+    )
     return blocks
 
 
-def build_markdown_outline(text: str) -> Tuple[str, List[str], Dict[str, Any]]:
-    """Build a PZS scene from the Markdown board format.
+def parse_markdown_outline(text: str) -> Dict[str, Any]:
+    """Parse the Markdown board format into a spec plus inspectable metadata.
 
-    Returns ``(pzs_text, warnings, metadata)`` where metadata contains the
-    suggested filename, the ``allow_overlap`` flag, and the expanded spec.
+    Returns a dictionary with ``front_matter``, ``blocks`` (header/columns with
+    source line numbers and parsed items), the expanded ``spec``, and the
+    resolved settings. It does not generate PZS output; use
+    ``build_markdown_outline`` for that.
     """
-    front, body = _parse_front_matter(text)
+    front, body, body_start_line = _parse_front_matter(text)
     scene_zoom = _as_float(front.get("scene_zoom", front.get("zoom", 0.0)), "scene_zoom")
     origin = _parse_scalar_pair(front.get("origin", "0,0"), "origin")
     canvas_w, canvas_h = _parse_canvas(front.get("canvas", "1280x720"))
@@ -1076,6 +1125,7 @@ def build_markdown_outline(text: str) -> Tuple[str, List[str], Dict[str, Any]]:
     if min(column_gap, column_spacing, stack_spacing, paragraph_gap) < 0:
         raise SpecError("gaps and spacing must be >= 0")
     allow_overlap = _parse_bool(front.get("allow_overlap", "false"), "allow_overlap")
+    home = _parse_home(front.get("home"))
     name = str(front.get("name") or "board.pzs").strip() or "board.pzs"
     if not name.lower().endswith(".pzs"):
         name += ".pzs"
@@ -1088,13 +1138,21 @@ def build_markdown_outline(text: str) -> Tuple[str, List[str], Dict[str, Any]]:
     if styles["body"]["size_pt"] <= 0:
         raise SpecError("default_size must be > 0")
 
-    blocks = _split_markdown_blocks(body)
-    header_lines, _header_attrs = blocks[0]
+    blocks = _split_markdown_blocks(body, body_start_line)
+    header_block = blocks[0]
     column_blocks = blocks[1:]
     full_width = canvas_w - 2 * margin
 
+    header_analysis: List[Dict[str, Any]] = []
     header_items = _parse_markdown_items(
-        header_lines, full_width, styles, scene_zoom, line_factor, paragraph_gap
+        header_block["lines"],
+        full_width,
+        styles,
+        scene_zoom,
+        line_factor,
+        paragraph_gap,
+        start_line=header_block["start_line"],
+        collect=header_analysis,
     )
     header_flow: List[Dict[str, Any]] = []
     header_absolute: List[Dict[str, Any]] = []
@@ -1105,6 +1163,20 @@ def build_markdown_outline(text: str) -> Tuple[str, List[str], Dict[str, Any]]:
             header_flow.append(item)
     header_height = _stack_height(header_flow, stack_spacing, line_factor)
     columns_y = margin + (header_height + column_spacing if header_flow else 0.0)
+
+    analysis_blocks: List[Dict[str, Any]] = [
+        {
+            "kind": "header",
+            "start_line": header_block["start_line"],
+            "separator_line": header_block["separator_line"],
+            "attrs": header_block["attrs"],
+            "x": margin,
+            "y": margin,
+            "width": full_width,
+            "spacing": stack_spacing,
+            "items": header_analysis,
+        }
+    ]
 
     objects: List[Dict[str, Any]] = []
     if header_flow:
@@ -1126,23 +1198,30 @@ def build_markdown_outline(text: str) -> Tuple[str, List[str], Dict[str, Any]]:
             raise SpecError("columns: do not fit the canvas")
         default_width = available / count
         widths = [
-            _as_float(attrs.get("width", default_width), f"column {index + 1} width")
-            for index, (_lines, attrs) in enumerate(column_blocks)
+            _as_float(block["attrs"].get("width", default_width), f"column {index + 1} width")
+            for index, block in enumerate(column_blocks)
         ]
         if any(width <= 0 for width in widths):
             raise SpecError("column width must be > 0")
         x_cursor = margin
-        for index, (lines, attrs) in enumerate(column_blocks):
+        for index, block in enumerate(column_blocks):
+            attrs = block["attrs"]
             x = _as_float(attrs.get("x", x_cursor), f"column {index + 1} x")
             y = _as_float(attrs.get("y", columns_y), f"column {index + 1} y")
             spacing = _as_float(
                 attrs.get("spacing", stack_spacing), f"column {index + 1} spacing"
             )
-            gap_after = _as_float(
-                attrs.get("gap", column_gap), f"column {index + 1} gap"
-            )
+            gap_after = _as_float(attrs.get("gap", column_gap), f"column {index + 1} gap")
+            analysis_items: List[Dict[str, Any]] = []
             items = _parse_markdown_items(
-                lines, widths[index], styles, scene_zoom, line_factor, paragraph_gap
+                block["lines"],
+                widths[index],
+                styles,
+                scene_zoom,
+                line_factor,
+                paragraph_gap,
+                start_line=block["start_line"],
+                collect=analysis_items,
             )
             flow: List[Dict[str, Any]] = []
             absolute: List[Dict[str, Any]] = []
@@ -1162,6 +1241,21 @@ def build_markdown_outline(text: str) -> Tuple[str, List[str], Dict[str, Any]]:
                     }
                 )
             objects.extend(absolute)
+            analysis_blocks.append(
+                {
+                    "kind": "column",
+                    "index": index + 1,
+                    "start_line": block["start_line"],
+                    "separator_line": block["separator_line"],
+                    "attrs": attrs,
+                    "x": x,
+                    "y": y,
+                    "width": widths[index],
+                    "spacing": spacing,
+                    "gap": gap_after,
+                    "items": analysis_items,
+                }
+            )
             x_cursor = x + widths[index] + gap_after
 
     if not objects:
@@ -1171,7 +1265,7 @@ def build_markdown_outline(text: str) -> Tuple[str, List[str], Dict[str, Any]]:
         "scene": {
             "zoom": scene_zoom,
             "origin": [origin[0], origin[1]],
-            "home": _parse_home(front.get("home")),
+            "home": home,
         },
         "canvas": {"width": canvas_w, "height": canvas_h, "margin": margin},
         "defaults": {
@@ -1181,11 +1275,43 @@ def build_markdown_outline(text: str) -> Tuple[str, List[str], Dict[str, Any]]:
         "allow_overlap": allow_overlap,
         "objects": objects,
     }
-    content, warnings = build_pzs(spec)
-    return content, warnings, {
+    return {
+        "front_matter": front,
+        "body_start_line": body_start_line,
+        "blocks": analysis_blocks,
+        "spec": spec,
         "name": name,
         "allow_overlap": allow_overlap,
-        "spec": spec,
+        "styles": styles,
+        "scene_zoom": scene_zoom,
+        "origin": [origin[0], origin[1]],
+        "home": home,
+        "canvas": {"width": canvas_w, "height": canvas_h, "margin": margin},
+        "settings": {
+            "column_gap": column_gap,
+            "column_spacing": column_spacing,
+            "stack_spacing": stack_spacing,
+            "paragraph_gap": paragraph_gap,
+            "line_height_factor": line_factor,
+            "char_width_factor": char_factor,
+        },
+    }
+
+
+def build_markdown_outline(text: str) -> Tuple[str, List[str], Dict[str, Any]]:
+    """Build a PZS scene from the Markdown board format.
+
+    Returns ``(pzs_text, warnings, metadata)`` where metadata contains the
+    suggested filename, the ``allow_overlap`` flag, the expanded spec, and the
+    parsed document metadata.
+    """
+    document = parse_markdown_outline(text)
+    content, warnings = build_pzs(document["spec"])
+    return content, warnings, {
+        "name": document["name"],
+        "allow_overlap": document["allow_overlap"],
+        "spec": document["spec"],
+        "document": document,
     }
 
 
