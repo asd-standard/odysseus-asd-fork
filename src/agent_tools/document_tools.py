@@ -400,6 +400,35 @@ def _resolve_move_request(db, owner: Optional[str], args: dict):
     return doc, folder, destination, None
 
 
+def _resolve_delete_request(db, owner: Optional[str], args: dict):
+    """Resolve a ``manage_documents action=delete`` target.
+
+    Delete is deliberately id-only: unlike an edit, deleting the wrong
+    document cannot be undone by the model, and the active-editor fallback
+    made it possible to delete a stale pointer without an explicit id. The
+    same resolver is used by the human-approval review so the card names
+    exactly the document that will move to Trash.
+    """
+    from core.database import Document
+
+    doc_id = args.get("document_id") or args.get("id") or args.get("uid")
+    if not doc_id:
+        return None, {
+            "error": (
+                "manage_documents delete: 'document_id' is required. "
+                "Use list_library_files or manage_documents list to get the id."
+            ),
+            "exit_code": 1,
+        }
+    doc = _get_owned_document(db, Document, str(doc_id), owner)
+    if not doc:
+        return None, {
+            "error": f"Document '{doc_id}' not found",
+            "exit_code": 1,
+        }
+    return doc, None
+
+
 def _approved_document_version_error(doc: Any, ctx: dict) -> Optional[Dict]:
     """Reject a sealed document action when its target changed meanwhile."""
     expected_version = ctx.get("expected_document_version")
@@ -1482,27 +1511,9 @@ class ManageDocumentTool:
                 }
 
             elif action == "delete":
-                doc_id = args.get("document_id") or args.get("id") or args.get("uid")
-                doc = None
-                if doc_id:
-                    doc = _get_owned_document(db, Document, doc_id, owner)
-                    if not doc:
-                        return {
-                            "error": f"Document '{doc_id}' not found",
-                            "exit_code": 1,
-                        }
-                if not doc:
-                    # No id and no editor pointer: deleting is NOT resolvable
-                    # like an edit is. An edit can be retried from the returned
-                    # id, but a delete of the wrong document cannot be undone
-                    # by the model. Require the id the user confirmed.
-                    doc, _, _requested = _resolve_document_target(
-                        db, Document, owner=owner, target_id=None, active_only=True
-                    )
-                if not doc:
-                    return _missing_target_error(
-                        db, Document, owner, action="delete", requested_id=_requested
-                    )
+                doc, delete_error = _resolve_delete_request(db, owner, args)
+                if delete_error:
+                    return delete_error
                 if _editor_open_active_target(doc, ctx):
                     return _editor_delete_blocked_error()
                 title = doc.title

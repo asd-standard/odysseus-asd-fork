@@ -281,6 +281,25 @@ async def test_app_api_cannot_bypass_folder_approval():
     assert "Library UI" in delete["error"]
 
 
+@pytest.mark.asyncio
+async def test_app_api_cannot_bypass_document_delete_or_tidy():
+    """Raw delete/trash/tidy routes must not bypass the approval card."""
+    from src.tools.system import do_app_api
+
+    for method, path in (
+        ("DELETE", "/api/document/abc"),
+        ("POST", "/api/documents/trash/empty"),
+        ("POST", "/api/documents/tidy"),
+        ("POST", "/api/documents/ai-tidy"),
+    ):
+        result = await do_app_api(
+            json.dumps({"action": "call", "method": method, "path": path}),
+            owner="tester",
+        )
+        assert result["exit_code"] == 1, (method, path, result)
+        assert result.get("error"), (method, path, result)
+
+
 def test_schema_and_document_rules_state_the_policy():
     from src.agent_loop import _DOMAIN_RULES
     from src.tool_schemas import FUNCTION_TOOL_SCHEMAS

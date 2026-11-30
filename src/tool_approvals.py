@@ -32,7 +32,8 @@ DEFAULT_MAX_PENDING_APPROVALS = 2048
 
 # Approval categories. External-context approvals keep their original
 # task/chat-session scopes. Library-folder approvals are one exact action and
-# never widen into a run-long bypass.
+# never widen into a run-long bypass; they also cover library document
+# delete/tidy, which move documents to Trash.
 EXTERNAL_CONTEXT_APPROVAL_CATEGORY = "external_context"
 LIBRARY_FOLDER_APPROVAL_CATEGORY = "library_folder"
 

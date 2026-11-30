@@ -692,6 +692,7 @@ def library_action_approval_review(
     tool_name: str,
     content: str,
     owner: Optional[str],
+    ctx: Optional[dict] = None,
 ) -> Optional[dict]:
     """Describe the human approval a library folder action needs.
 
@@ -801,6 +802,59 @@ def library_action_approval_review(
     if tool_name == "manage_documents":
         args = _parse_args(content)
         action = str(args.get("action") or "").strip().casefold()
+
+        if action == "tidy":
+            return {
+                "category": LIBRARY_FOLDER_APPROVAL_CATEGORY,
+                "question": (
+                    "Do you want to tidy the library (may move empty/junk/"
+                    "duplicate documents to Trash)?"
+                ),
+                "description": (
+                    "The assistant wants to run the library tidy operation, "
+                    "which can move empty, junk-named, or duplicate documents "
+                    "to Trash. Approving runs only this exact action once."
+                ),
+                "display_content": (
+                    "tidy the library (may move empty/junk/duplicate "
+                    "documents to Trash)"
+                ),
+            }
+
+        if action == "delete":
+            from src.agent_tools.document_tools import (
+                _editor_open_active_target,
+                _resolve_delete_request,
+            )
+
+            db = SessionLocal()
+            try:
+                doc, error = _resolve_delete_request(db, owner, args)
+                if error or doc is None:
+                    return None
+                if ctx is not None and _editor_open_active_target(doc, ctx):
+                    return None
+                doc_title = doc.title
+                folder_label = ""
+                if getattr(doc, "folder_id", None):
+                    folder_label = folder_path(db, owner, doc.folder)
+            finally:
+                db.close()
+            location = f' (in "{folder_label}")' if folder_label else ""
+            return {
+                "category": LIBRARY_FOLDER_APPROVAL_CATEGORY,
+                "question": (
+                    f'Do you want to move "{doc_title}"{location} to Trash?'
+                ),
+                "description": (
+                    "The assistant wants to move this document to Trash. "
+                    "You can restore it from the Library's Trash tab during "
+                    "the retention window. Approving runs only this exact "
+                    "action once."
+                ),
+                "display_content": f'move "{doc_title}"{location} to Trash',
+            }
+
         if action != "move":
             return None
         from src.agent_tools.document_tools import _resolve_move_request

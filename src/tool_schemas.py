@@ -702,7 +702,7 @@ FUNCTION_TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "manage_documents",
-            "description": "Manage the user's documents. action=read returns a document's text. Target it either by `title` (the document's name, e.g. '26-10-07-Riassunto-Incontro.md' or a path) or by `document_id`; with neither, it reads the document currently open in the editor panel. There is no 'most recent document' fallback — always target the active document or one the user named. action=list lists documents with clickable [Title](#document-<id>) anchors. action=move files a document into a library folder (folder id, full path, or unique name; 'unfiled' for the root) — every move requires explicit human approval. Also supports delete and tidy.",
+            "description": "Manage the user's documents. action=read returns a document's text. Target it either by `title` (the document's name, e.g. '26-10-07-Riassunto-Incontro.md' or a path) or by `document_id`; with neither, it reads the document currently open in the editor panel. There is no 'most recent document' fallback — always target the active document or one the user named. action=list lists documents with clickable [Title](#document-<id>) anchors. action=move files a document into a library folder (folder id, full path, or unique name; 'unfiled' for the root) — every move requires explicit human approval. action=delete takes a required `document_id` and moves that document to Trash; it requires explicit human approval. action=tidy removes empty/junk/duplicate documents and also requires explicit human approval. Destructive actions never run unattended.",
             "parameters": {
                 "type": "object",
                 "properties": {
