@@ -16,6 +16,7 @@ import { openLibrary, closeLibrary, isLibraryOpen, initLibrary } from './documen
 import signatureModule from './signature.js';
 import * as Modals from './modalManager.js';
 import { bindMenuDismiss, dismissOrRemove } from './escMenuStack.js';
+import { isBoardDocument, isSceneDocument, openPzsViewer } from './pzsViewer.js';
 
   let API_BASE = '';
   let isOpen = false;
@@ -2118,7 +2119,8 @@ import { bindMenuDismiss, dismissOrRemove } from './escMenuStack.js';
     const visible = vis('doc-stream-indicator')
       || vis('doc-version-badge')
       || vis('doc-export-pdf-btn')
-      || vis('doc-pdf-view-btn');
+      || vis('doc-pdf-view-btn')
+      || vis('doc-scene-preview-btn');
     hdr.style.display = visible ? '' : 'none';
   }
 
@@ -2127,6 +2129,25 @@ import { bindMenuDismiss, dismissOrRemove } from './escMenuStack.js';
     const exportBtn = document.getElementById('doc-export-pdf-btn');
     const pdfViewBtn = document.getElementById('doc-pdf-view-btn');
     const pdfPane = document.getElementById('doc-pdf-view');
+    const sceneBtn = document.getElementById('doc-scene-preview-btn');
+    if (sceneBtn) {
+      const sceneDoc = activeDocId ? docs.get(activeDocId) : null;
+      const isScene = isSceneDocument(sceneDoc);
+      sceneBtn.style.display = isScene ? '' : 'none';
+      if (isScene) {
+        const board = isBoardDocument(sceneDoc);
+        sceneBtn.title = board
+          ? 'Preview the compiled scene in PzsWebVisualizer'
+          : 'View this scene in PzsWebVisualizer';
+        const label = sceneBtn.querySelector('span');
+        if (label) label.textContent = board ? 'Preview scene' : 'View scene';
+        sceneBtn.onclick = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openPzsViewer(sceneDoc, API_BASE);
+        };
+      }
+    }
     const langSelect = document.getElementById('doc-language-select');
     const live = document.getElementById('doc-editor-textarea')?.value
       || docs.get(activeDocId)?.content
@@ -4974,6 +4995,7 @@ import { bindMenuDismiss, dismissOrRemove } from './escMenuStack.js';
       <div class="doc-editor-header" id="doc-editor-actions">
         <button id="doc-undo-btn" class="doc-action-icon-btn" title="Undo (Ctrl+Z)" style="gap:4px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg><span style="font-size:11px;">Undo</span></button>
         <button id="doc-header-preview-btn" class="doc-action-icon-btn" title="Run / Preview" style="display:none;opacity:0.85;gap:4px;"></button>
+        <button id="doc-scene-preview-btn" class="doc-action-icon-btn" title="Preview scene" style="display:none;opacity:0.85;gap:4px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg><span style="font-size:11px;">Preview scene</span></button>
         <span id="doc-stream-indicator" class="doc-stream-indicator" style="display:none"><span class="doc-stream-dot"></span> editing</span>
         <span id="doc-version-badge" class="doc-version-badge" title="Version history" style="display:none">v1</span>
         <span style="flex:1"></span>
@@ -7592,6 +7614,10 @@ import { bindMenuDismiss, dismissOrRemove } from './escMenuStack.js';
     // fetched, otherwise the editor opens empty and the empty-doc cleanup can
     // soft-delete the real document.
     const cached = docs.get(docId);
+    if (cached && isSceneDocument(cached)) {
+      openPzsViewer(cached, API_BASE);
+      return;
+    }
     if (cached && cached.hydrated !== false) {
       _ensureDocPaneMounted();
       switchToDoc(docId);
@@ -7601,6 +7627,10 @@ import { bindMenuDismiss, dismissOrRemove } from './escMenuStack.js';
       const res = await fetch(`${API_BASE}/api/document/${docId}`);
       if (!res.ok) throw new Error(res.status === 404 ? 'Not found' : `HTTP ${res.status}`);
       const doc = await res.json();
+      if (isSceneDocument(doc)) {
+        openPzsViewer(doc, API_BASE);
+        return;
+      }
       addDocToTabs(doc, doc.session_id);
       _ensureDocPaneMounted();
       switchToDoc(doc.id);

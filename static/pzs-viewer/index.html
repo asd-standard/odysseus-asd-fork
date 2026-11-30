@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <meta name="description" content="Native browser visualizer and editor for ZooUI .pzs scenes" />
+        <title>PzsWebVisualizer</title>
+      <script type="module" crossorigin src="./assets/index-Cvt2bikp.js"></script>
+      <link rel="stylesheet" crossorigin href="./assets/index-DFoQygK4.css">
+    </head>
+    <body>
+        <header id="toolbar">
+            <span class="brand">PzsWebVisualizer</span>
+            <span class="version" id="version-label"></span>
+
+            <div class="group">
+                <button id="open-pzs" type="button" title="Open a .pzs scene (Ctrl+O)">Open</button>
+                <button id="save-pzs" type="button" title="Download the current scene as .pzs (Ctrl+S)">
+                    Download
+                </button>
+                <button id="copy-pzs" type="button" title="Copy the current .pzs to the clipboard">Copy .pzs</button>
+                <button id="reload-assets" type="button" title="Reload bundled SVG assets">Reload assets</button>
+            </div>
+
+            <div class="group">
+                <button id="add-string" type="button" title="Add a string object">+ String</button>
+                <button id="add-svg" type="button" title="Add an SVG object">+ SVG</button>
+            </div>
+
+            <div class="group">
+                <button id="home-point" type="button" title="Go to home point (H)">Home</button>
+                <button id="set-home" type="button" title="Set home point to the current view (Shift+H)">
+                    Set home
+                </button>
+                <button id="zoom-reset" type="button" title="Reset scene zoom to 0">1:1</button>
+            </div>
+
+            <div class="group" id="zoom-readout-group">
+                <span id="zoom-readout">zoom 0.00</span>
+                <span id="object-readout">objects 0</span>
+            </div>
+
+            <div class="group">
+                <button id="help-toggle" type="button" title="Toggle help">?</button>
+            </div>
+        </header>
+
+        <main id="viewport" tabindex="0">
+            <div id="canvas"></div>
+            <div id="overlay"></div>
+            <div id="empty-state">
+                <h1>PzsWebVisualizer</h1>
+                <p>Open a <code>.pzs</code> file to begin, or add a string / SVG object.</p>
+                <p class="hint">
+                    Drag to pan · Wheel to zoom · Click to select · Shift+click multi-select · Ctrl+wheel on a selected
+                    shape to elongate
+                </p>
+                <button id="empty-open" type="button">Open .pzs</button>
+            </div>
+            <div id="load-error" hidden>
+                <h1>Could not load scene</h1>
+                <p id="load-error-message"></p>
+                <button id="load-error-retry" type="button">Retry</button>
+            </div>
+        </main>
+
+        <footer id="statusbar">
+            <span id="status-message">Ready</span>
+            <span id="status-coords"></span>
+        </footer>
+
+        <aside id="help-panel" hidden>
+            <h2>Controls</h2>
+            <ul>
+                <li><strong>Wheel</strong> — zoom the selection around the cursor (scene when nothing is selected)</li>
+                <li><strong>Shift+wheel</strong> — zoom the scene even when an object is selected</li>
+                <li><strong>PgUp / PgDn</strong> — zoom the selection (scene with Shift or no selection)</li>
+                <li><strong>Ctrl/Cmd + / -</strong> — finer zoom of the selection or scene</li>
+                <li><strong>Drag background</strong> — pan the scene</li>
+                <li><strong>Click object</strong> — select it</li>
+                <li><strong>Shift+click</strong> — add to selection</li>
+                <li><strong>Drag selected</strong> — move objects</li>
+                <li><strong>Right-click SVG</strong> — modify colour / thickness</li>
+                <li><strong>Right-click string</strong> — modify text / colour</li>
+                <li><strong>Ctrl+wheel</strong> on selected arrow/stick — elongate</li>
+                <li>
+                    <strong>Shift+wheel</strong> / <strong>Ctrl+Shift+wheel</strong> on circle/square/triangle —
+                    elongate
+                </li>
+                <li><strong>Delete</strong> — remove selection</li>
+                <li><strong>Ctrl+O / Ctrl+S</strong> — open / save scene</li>
+                <li><strong>H / Shift+H</strong> — go to / set home point</li>
+            </ul>
+            <p class="hint">Elongation copies: Ctrl = 1D, Shift = X only, Ctrl+Shift = Y only.</p>
+        </aside>
+
+        <input id="pzs-file-input" type="file" accept=".pzs,.txt" hidden />
+        <input id="svg-file-input" type="file" accept=".svg,image/svg+xml" multiple hidden />
+
+        <dialog id="string-dialog">
+            <form method="dialog" id="string-form">
+                <h2 id="string-dialog-title">String object</h2>
+                <label>Text<textarea id="string-text" rows="4" required></textarea></label>
+                <label>Colour<input id="string-colour" type="color" value="#ffffff" /></label>
+                <p class="hint">Use new lines to render multiple lines.</p>
+                <menu>
+                    <button value="cancel" type="button" id="string-cancel">Cancel</button>
+                    <button value="apply" type="button" id="string-apply">Apply</button>
+                </menu>
+            </form>
+        </dialog>
+
+        <dialog id="svg-dialog">
+            <form method="dialog" id="svg-form">
+                <h2 id="svg-dialog-title">SVG object</h2>
+                <label
+                    >Shape
+                    <select id="svg-shape"></select>
+                </label>
+                <label>Colour<input id="svg-colour" type="color" value="#ffffff" /></label>
+                <label
+                    >Stroke width<input id="svg-width" type="number" min="0.5" max="64" step="0.5" value="4"
+                /></label>
+                <menu>
+                    <button value="cancel" type="button" id="svg-cancel">Cancel</button>
+                    <button value="apply" type="button" id="svg-apply">Apply</button>
+                </menu>
+            </form>
+        </dialog>
+
+    </body>
+</html>

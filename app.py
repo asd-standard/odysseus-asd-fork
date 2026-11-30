@@ -504,6 +504,17 @@ class _RevalidatingStatic(StaticFiles):
 
 app.mount("/static", _RevalidatingStatic(directory=STATIC_DIR), name="static")
 
+# PzsWebVisualizer static bundle. Mounted outside the auth-exempt /static
+# prefix so the viewer shell itself requires a session; its same-origin fetch
+# of /api/document/<id>/pzs then carries the session cookie.
+PZS_VIEWER_DIR = os.path.join(STATIC_DIR, "pzs-viewer")
+if os.path.isdir(PZS_VIEWER_DIR):
+    app.mount(
+        "/pzs-viewer",
+        _RevalidatingStatic(directory=PZS_VIEWER_DIR, html=True),
+        name="pzs-viewer",
+    )
+
 # ========= YOUTUBE INIT =========
 from services.youtube import init_youtube
 init_youtube()

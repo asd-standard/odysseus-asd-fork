@@ -13,6 +13,7 @@ import { makeWindowDraggable } from './windowDrag.js';
 import { langIcon } from './langIcons.js';
 import { registerMenuDismiss, dismissOrRemove } from './escMenuStack.js';
 import * as Modals from './modalManager.js';
+import { isBoardDocument, isSceneDocument, openPzsViewer } from './pzsViewer.js';
 
 // ── Injected references from documentModule ──
 let API_BASE = '';
@@ -1123,6 +1124,7 @@ let _libraryPreviewUnreg = null; // escMenuStack unregister for the preview pane
     move: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><polyline points="12 11 12 17"/><polyline points="9 14 12 17 15 14"/></svg>',
     export: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
     archive: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>',
+    edit: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>',
     delete: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>',
   };
 
@@ -1132,13 +1134,29 @@ let _libraryPreviewUnreg = null; // escMenuStack unregister for the preview pane
   // menu was opened from the preview panel.
   function _docActionItems(doc, anchor, card) {
     const items = [];
+    const sceneDoc = isSceneDocument(doc);
 
     items.push({
-      label: 'Open',
+      label: sceneDoc ? (isBoardDocument(doc) ? 'Preview scene' : 'Open') : 'Open',
       icon: _DOC_ACTION_ICONS.open,
-      title: doc.session_id ? 'Open in original session' : 'Open in the editor',
-      run: () => { if (doc.session_id) libraryOpenInSession(doc); else libraryOpenDocument(doc); },
+      title: sceneDoc
+        ? (isBoardDocument(doc) ? 'Preview the compiled scene' : 'Open in PzsWebVisualizer')
+        : (doc.session_id ? 'Open in original session' : 'Open in the editor'),
+      run: () => {
+        if (sceneDoc) openPzsViewer(doc, API_BASE);
+        else if (doc.session_id) libraryOpenInSession(doc);
+        else libraryOpenDocument(doc);
+      },
     });
+
+    if (sceneDoc) {
+      items.push({
+        label: 'Edit',
+        icon: _DOC_ACTION_ICONS.edit,
+        title: 'Open the source in the editor',
+        run: () => libraryEditAny(doc),
+      });
+    }
 
     items.push({
       label: 'Clone',
@@ -1454,10 +1472,15 @@ let _libraryPreviewUnreg = null; // escMenuStack unregister for the preview pane
     const expandedActions = document.createElement('div');
     expandedActions.className = 'doclib-card-expanded-actions';
 
+    const sceneDoc = isSceneDocument(doc);
     const openBtn = document.createElement('button');
     openBtn.className = 'doclib-card-text-btn doclib-card-action-btn';
-    openBtn.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:3px;"><path d="M5 12h14M13 5l7 7-7 7"/></svg>Open';
-    if (doc.session_id) {
+    openBtn.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:3px;"><path d="M5 12h14M13 5l7 7-7 7"/></svg>'
+      + (sceneDoc ? (isBoardDocument(doc) ? 'Preview scene' : 'Open') : 'Open');
+    if (sceneDoc) {
+      openBtn.title = isBoardDocument(doc) ? 'Preview the compiled scene' : 'Open in PzsWebVisualizer';
+      openBtn.addEventListener('click', (e) => { e.stopPropagation(); openPzsViewer(doc, API_BASE); });
+    } else if (doc.session_id) {
       openBtn.title = 'Open in original session';
       openBtn.addEventListener('click', (e) => { e.stopPropagation(); libraryOpenInSession(doc); });
     } else {
@@ -1465,6 +1488,15 @@ let _libraryPreviewUnreg = null; // escMenuStack unregister for the preview pane
       // by id — libraryOpenDocument handles the no-session case (#1602).
       openBtn.title = 'Open in the editor';
       openBtn.addEventListener('click', (e) => { e.stopPropagation(); libraryOpenDocument(doc); });
+    }
+
+    let editBtn = null;
+    if (sceneDoc) {
+      editBtn = document.createElement('button');
+      editBtn.className = 'doclib-card-text-btn doclib-card-action-btn';
+      editBtn.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:3px;"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>Edit';
+      editBtn.title = 'Open the source in the editor';
+      editBtn.addEventListener('click', (e) => { e.stopPropagation(); libraryEditAny(doc); });
     }
 
     const cloneBtn = document.createElement('button');
@@ -1503,6 +1535,7 @@ let _libraryPreviewUnreg = null; // escMenuStack unregister for the preview pane
     // Export lives in the ⋮ menu — keep the footer uncrowded with Clone + Open.
     btnRow.appendChild(cloneBtn);
     btnRow.appendChild(openBtn);
+    if (editBtn) btnRow.appendChild(editBtn);
     leftGroup.appendChild(btnRow);
     // Delete furthest LEFT, then Archive; Open/Clone group on the RIGHT.
     // Nudge the Delete/Archive pair 8px left for alignment.
@@ -1735,26 +1768,59 @@ let _libraryPreviewUnreg = null; // escMenuStack unregister for the preview pane
     // It reuses `libraryOpenDocument` — the same path as the ⋮ "Open" entry —
     // instead of hand-rolling a load. One implementation means the button can
     // never diverge from the menu (it previously did, via a stale tab entry).
+    const sceneDoc = isSceneDocument(doc);
     const openBtn = document.createElement('button');
     openBtn.className = 'doclib-preview-open';
-    openBtn.title = 'Open in editor';
-    openBtn.textContent = 'Open in editor';
     let _opening = false;
-    openBtn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      if (_opening) return;
-      _opening = true;
-      libraryHidePreview();
-      try {
-        await libraryOpenDocument(doc);
-      } catch (err) {
-        console.error('Open in editor failed:', err);
-        if (uiModule && uiModule.showError) uiModule.showError('Could not open the document');
-      } finally {
-        _opening = false;
-      }
-    });
-    header.appendChild(openBtn);
+
+    if (sceneDoc) {
+      openBtn.title = isBoardDocument(doc) ? 'Preview the compiled scene' : 'Open in PzsWebVisualizer';
+      openBtn.textContent = isBoardDocument(doc) ? 'Preview scene' : 'Open';
+      openBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        libraryHidePreview();
+        openPzsViewer(doc, API_BASE);
+      });
+      header.appendChild(openBtn);
+
+      const editBtn = document.createElement('button');
+      editBtn.className = 'doclib-preview-open';
+      editBtn.title = 'Open the source in the editor';
+      editBtn.textContent = 'Edit';
+      editBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        if (_opening) return;
+        _opening = true;
+        libraryHidePreview();
+        try {
+          await libraryEditAny(doc);
+        } catch (err) {
+          console.error('Edit failed:', err);
+          if (uiModule && uiModule.showError) uiModule.showError('Could not open the document');
+        } finally {
+          _opening = false;
+        }
+      });
+      header.appendChild(editBtn);
+    } else {
+      openBtn.title = 'Open in editor';
+      openBtn.textContent = 'Open in editor';
+      openBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        if (_opening) return;
+        _opening = true;
+        libraryHidePreview();
+        try {
+          await libraryOpenDocument(doc);
+        } catch (err) {
+          console.error('Open in editor failed:', err);
+          if (uiModule && uiModule.showError) uiModule.showError('Could not open the document');
+        } finally {
+          _opening = false;
+        }
+      });
+      header.appendChild(openBtn);
+    }
 
     const menuBtn = document.createElement('button');
     menuBtn.className = 'doclib-preview-menu';
@@ -1806,7 +1872,11 @@ let _libraryPreviewUnreg = null; // escMenuStack unregister for the preview pane
     closeLibrary();
   }
 
-  async function libraryOpenDocument(doc) {
+  /**
+   * Open a document in the text editor. This is the explicit "Edit" path;
+   * `libraryOpenDocument` dispatches scene documents to the viewer instead.
+   */
+  async function libraryEditDocument(doc) {
     libraryCollapseForDocument();
     // Orphaned doc (session deleted) — just open in editor without switching session
     if (!doc.session_id) {
@@ -1820,8 +1890,23 @@ let _libraryPreviewUnreg = null; // escMenuStack unregister for the preview pane
     _loadDocument(doc.id);
   }
 
-  /** Open a document in its linked session */
-  async function libraryOpenInSession(doc) {
+  /** Standard Open: scene documents go to PzsWebVisualizer, others to the editor. */
+  async function libraryOpenDocument(doc) {
+    if (isSceneDocument(doc)) {
+      openPzsViewer(doc, API_BASE);
+      return;
+    }
+    return libraryEditDocument(doc);
+  }
+
+  /** Edit a scene document in the editor, or open a regular document normally. */
+  function libraryEditAny(doc) {
+    if (doc.session_id) return libraryEditInSession(doc);
+    return libraryEditDocument(doc);
+  }
+
+  /** Open a document in its linked session (text editor path). */
+  async function libraryEditInSession(doc) {
     if (!doc.session_id) return;
     libraryCollapseForDocument();
 
@@ -1848,6 +1933,15 @@ let _libraryPreviewUnreg = null; // escMenuStack unregister for the preview pane
 
     _switchToDoc(doc.id);
     _syncDocIndicator();
+  }
+
+  /** Standard Open: scene documents go to PzsWebVisualizer, others to the editor. */
+  async function libraryOpenInSession(doc) {
+    if (isSceneDocument(doc)) {
+      openPzsViewer(doc, API_BASE);
+      return;
+    }
+    return libraryEditInSession(doc);
   }
 
   /** Copy a document from the library into the current session */

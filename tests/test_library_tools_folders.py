@@ -262,7 +262,7 @@ async def test_make_library_file_board_md_content():
     assert out["exit_code"] == 0, out
     assert out["document"]["title"] == "demo.board.md"
     assert out["document"]["language"] == "markdown"
-    assert "pzs_from_outline.py demo.board.md" in out["output"]
+    assert "Preview scene" in out["output"]
     assert "Do not read it back or recreate it" in out["output"]
 
 

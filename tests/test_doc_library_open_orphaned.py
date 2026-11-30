@@ -34,14 +34,21 @@ def test_orphaned_doc_open_controls_are_not_disabled():
 
 
 def test_orphaned_doc_open_routes_to_editor_load():
-    """Both Open controls' no-session branch must call libraryOpenDocument, the
-    function that opens an orphaned doc directly in the editor by id."""
+    """Non-scene Open must still route a session-less doc to the editor by id;
+    scene documents are dispatched to PzsWebVisualizer instead."""
     text = _src()
-    # definition + two wirings (dropdown item + card button)
+    # definition + the non-scene wirings (dropdown item, card button, preview)
     assert text.count("libraryOpenDocument(doc)") >= 3, \
-        "both Open controls must route the no-session case to libraryOpenDocument"
-    # libraryOpenDocument genuinely handles the orphaned case.
-    body = text[text.index("async function libraryOpenDocument(doc)"):]
-    body = body[: body.index("async function libraryOpenInSession")]
+        "non-scene Open must still route through libraryOpenDocument"
+    # The editor path genuinely handles the orphaned case.
+    body = text[text.index("async function libraryEditDocument(doc)"):]
+    body = body[: body.index("async function libraryOpenDocument(doc)")]
     assert "if (!doc.session_id)" in body and "_loadDocument(doc.id)" in body, \
-        "libraryOpenDocument must open a session-less doc by id"
+        "libraryEditDocument must open a session-less doc by id"
+    # The dispatcher sends scene docs to the viewer and everything else to the
+    # editor path above.
+    dispatcher = text[text.index("async function libraryOpenDocument(doc)"):]
+    dispatcher = dispatcher[: dispatcher.index("function libraryEditAny(doc)")]
+    assert "isSceneDocument(doc)" in dispatcher
+    assert "openPzsViewer(doc" in dispatcher
+    assert "libraryEditDocument(doc)" in dispatcher

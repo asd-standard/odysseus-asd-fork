@@ -1,6 +1,6 @@
 ---
 name: create-zooui-pzs-scene-files
-description: Create a Markdown `.board.md` outline in the Library, validate it with pzs_board_parser, then convert it locally with pzs_from_outline to a ZooUI `.pzs` scene. Covers front matter, `===` columns, per-line spatial/style directives, `@shapes` diagrams made of separate SVGMediaObjects, camera settings, and the local validation/feedback loop.
+description: Create a Markdown `.board.md` outline in the Library and preview it in the built-in PzsWebVisualizer. The local pzs_board_parser/pzs_from_outline CLIs remain available for offline validation and conversion. Covers front matter, `===` columns, per-line spatial/style directives, `@shapes` diagrams made of separate SVGMediaObjects, and camera settings.
 version: 2.2.0
 category: general
 tags: [zooui, pzs, scene-authoring, markdown, coordinates, text-board]
@@ -51,13 +51,11 @@ keeps the agent's token cost to a single `make_library_file` call.
 4. **Stop after the call.** Do not read the document back, delete/recreate it,
    or make follow-up tool calls to "verify" it. Tell the user:
 
-   > Export `<slug>.board.md` from the Library, then run:
-   > `pzs_from_outline <slug>.board.md`
-   > If the command is not installed yet, run
-   > `data/personal_docs/install_cli.sh` once (or use
-   > `python3 data/personal_docs/pzs_from_outline.py <slug>.board.md`).
-   > This writes `<slug>.pzs` next to the exported file. Open that in ZooUI →
-   > File → Open Scene.
+   > Open `<slug>.board.md` from the Library and click **Preview scene**. The
+   > scene viewer compiles it in-app; no download or local script is required.
+   > For offline use, `pzs_from_outline <slug>.board.md` still builds
+   > `<slug>.pzs` (install the CLIs once with
+   > `data/personal_docs/install_cli.sh`).
 
    The agent cannot run Python or touch the filesystem on this branch. Do not
    claim it did.
@@ -318,7 +316,7 @@ token-heavy; use it only for pixel-precise layouts and read
   JSON string make the tool call invalid.
 - The agent has **no shell/Python/filesystem tools** on this branch. Do not
   promise to run `pzs_from_outline.py`, execute Python, or write a filesystem
-  path. The user runs it.
+  path. The user previews the board from the Library with **Preview scene**.
 - Omit `folder` for Unfiled. Creating in a real folder needs human approval.
 - `make_library_file` always creates a new document. On a revision, create
   `<slug>-v2.board.md`; do not delete/recreate in a loop.
@@ -357,15 +355,17 @@ The agent's verification is limited to the single `make_library_file` result:
   matter or a markup line.
 - Stop there and give the user the conversion command.
 
-The user/script verifies the actual scene:
+The user verifies the actual scene:
 
-- `pzs_board_parser <slug>.board.md` exits 0 and shows `ok: outline is valid`.
-- `pzs_from_outline <slug>.board.md` exits 0 and writes `<slug>.pzs`.
+- **Preview scene** in the Library opens the board without a build error and
+  shows readable text with no clipping or collisions.
+- For offline use, `pzs_board_parser <slug>.board.md` exits 0 and shows
+  `ok: outline is valid`, and `pzs_from_outline <slug>.board.md` writes
+  `<slug>.pzs`.
 - `pzs_parser <slug>.pzs --verify --strict` reports no warnings/errors.
 - `pzs_parser <slug>.pzs --verbose` shows `visible=True`, no `overlap
   warnings`, and sensible `screen`/`pt`/`est` values. For diagrams it lists
   each `SVGMediaObject` with `intrinsic` and `onscreen` dimensions.
-- Opening the file in ZooUI shows readable text with no clipping or collisions.
 
 ## Worked example
 

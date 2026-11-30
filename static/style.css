@@ -17485,6 +17485,7 @@ body:not(.email-doc-split-active) #email-lib-modal.email-lib-fullscreen:not(.mod
 }
 .doclib-preview-open:hover { opacity: 1; }
 .doclib-preview-open:disabled { opacity: 0.4; cursor: default; }
+.doclib-preview-open + .doclib-preview-open { margin-left: 6px; }
 .doclib-preview-body {
   flex: 1 1 auto;
   min-height: 0;

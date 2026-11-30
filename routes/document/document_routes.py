@@ -1,11 +1,13 @@
 """Document routes — CRUD for living documents with version history."""
 
+import asyncio
 import uuid
 import logging
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request, UploadFile, File, Form
+from fastapi.responses import PlainTextResponse
 
 from sqlalchemy import case, func, or_
 from core.database import SessionLocal, Document, DocumentVersion, Folder
@@ -22,6 +24,41 @@ from src.trash_service import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Board sources are converted in-process with the pure builder. Cap the input
+# so a pathological document cannot pin a worker for an unbounded time.
+MAX_PZS_SOURCE_BYTES = 1_000_000
+
+
+def _safe_pzs_filename(raw: str, fallback: str) -> str:
+    """Return a header-safe ``.pzs`` filename derived from a title or board name.
+
+    Starlette encodes response headers as latin-1, so the filename is reduced
+    to printable ASCII. The viewer also receives the title via its query
+    string, which is not subject to this restriction.
+    """
+    name = (raw or "").strip().replace("\\", "_").replace("/", "_").replace('"', "")
+    name = "".join(ch for ch in name if ch.isprintable())
+    name = name.encode("ascii", "ignore").decode("ascii").strip()
+    if not name:
+        return fallback
+    if len(name) > 120:
+        name = name[:120].rstrip(" .")
+    if not name.lower().endswith(".pzs"):
+        name += ".pzs"
+    return name
+
+
+def _pzs_response(content: str, filename: str) -> PlainTextResponse:
+    """Build the no-store text response consumed by PzsWebVisualizer."""
+    return PlainTextResponse(
+        content,
+        media_type="text/plain",
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": f'inline; filename="{filename}"',
+        },
+    )
 
 
 def _get_session_or_404(db, session_id: str, user: Optional[str]):
@@ -708,6 +745,74 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                 raise HTTPException(404, "Document not found")
             _verify_doc_owner(db, doc, user)
             return _doc_to_dict(doc)
+        finally:
+            db.close()
+
+    # ---- GET /api/document/{doc_id}/pzs — scene viewer source ----
+    @router.get("/api/document/{doc_id}/pzs")
+    async def get_document_pzs(request: Request, doc_id: str) -> PlainTextResponse:
+        """Return PZS text for the embedded PzsWebVisualizer.
+
+        ``.pzs`` documents are served verbatim. ``.board.md`` documents are
+        converted on demand with the pure ``src.pzs_builder`` functions — no
+        shell, subprocess or filesystem access. This route is user-triggered;
+        it does not grant the agent any new capability.
+        """
+        user = get_current_user(request)
+        db = SessionLocal()
+        try:
+            doc = db.query(Document).filter(Document.id == doc_id).first()
+            if not doc:
+                raise HTTPException(404, "Document not found")
+            _verify_doc_owner(db, doc, user)
+
+            title = (doc.title or "").strip()
+            lowered = title.lower()
+            content = doc.current_content or ""
+
+            if lowered.endswith(".pzs"):
+                filename = _safe_pzs_filename(title, "scene.pzs")
+                return _pzs_response(content, filename)
+
+            if not lowered.endswith(".board.md"):
+                raise HTTPException(
+                    400,
+                    "Only .pzs and .board.md documents can be opened in the scene viewer",
+                )
+
+            if len(content.encode("utf-8")) > MAX_PZS_SOURCE_BYTES:
+                raise HTTPException(413, "Board source is too large to preview")
+
+            try:
+                from src.pzs_builder import SpecError, build_markdown_outline, verify_pzs
+
+                pzs, warnings, meta = await asyncio.to_thread(build_markdown_outline, content)
+            except SpecError as exc:
+                raise HTTPException(422, f"Board build failed: {exc}") from exc
+            except Exception as exc:
+                logger.exception("PZS preview build failed for document %s", doc_id)
+                raise HTTPException(500, "Board build failed") from exc
+
+            problems, _summary = verify_pzs(pzs)
+            if problems:
+                shown = "; ".join(problems[:5])
+                raise HTTPException(422, f"Generated PZS failed validation: {shown}")
+
+            allow_overlap = bool(meta.get("allow_overlap"))
+            overlap_warnings = [warning for warning in warnings if "overlaps" in warning]
+            if overlap_warnings and not allow_overlap:
+                shown = "; ".join(overlap_warnings[:5])
+                if len(overlap_warnings) > 5:
+                    shown += f" (+{len(overlap_warnings) - 5} more)"
+                raise HTTPException(
+                    422,
+                    "Generated board has overlapping text: "
+                    + shown
+                    + ". Use column blocks, or set allow_overlap: true.",
+                )
+
+            filename = _safe_pzs_filename(str(meta.get("name") or "board.pzs"), "board.pzs")
+            return _pzs_response(pzs, filename)
         finally:
             db.close()
 

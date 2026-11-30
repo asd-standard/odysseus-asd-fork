@@ -659,10 +659,10 @@ class MakeLibraryFileTool:
         )
         if name.lower().endswith(".board.md"):
             output += (
-                " Next: export it from the Library and run "
-                f"`pzs_from_outline {name}` (or "
-                f"`python3 data/personal_docs/pzs_from_outline.py {name}`) "
-                "locally to build the .pzs. Do not read it back or recreate it."
+                " Next: open it from the Library and click Preview scene to "
+                "render it in the built-in PzsWebVisualizer. The local "
+                "`pzs_from_outline` CLI remains available for offline use. "
+                "Do not read it back or recreate it."
             )
         else:
             output += " Use list_library_files to verify."
@@ -674,7 +674,7 @@ class MakeLibraryFileTool:
                 output += " Warnings: " + "; ".join(shown)
                 if len(pzs_warnings) > len(shown):
                     output += f" (+{len(pzs_warnings) - len(shown)} more)"
-            output += " Export it from the Library to get a .pzs file."
+            output += " Open it from the Library to view it in PzsWebVisualizer."
         return {
             "output": output,
             "exit_code": 0,
