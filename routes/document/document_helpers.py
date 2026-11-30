@@ -32,6 +32,9 @@ class DocumentUpdate(BaseModel):
     summary: Optional[str] = None
     force_version: bool = False
 
+class PzsSaveRequest(BaseModel):
+    content: str
+
 class DocumentPatch(BaseModel):
     title: Optional[str] = None
     language: Optional[str] = None

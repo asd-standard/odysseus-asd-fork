@@ -28,6 +28,9 @@ logger = logging.getLogger(__name__)
 # Board sources are converted in-process with the pure builder. Cap the input
 # so a pathological document cannot pin a worker for an unbounded time.
 MAX_PZS_SOURCE_BYTES = 1_000_000
+# A saved scene may contain embedded SVGs, so allow more room than the board
+# source while still bounding the DB write.
+MAX_PZS_SAVE_BYTES = 5_000_000
 
 
 def _safe_pzs_filename(raw: str, fallback: str) -> str:
@@ -59,6 +62,26 @@ def _pzs_response(content: str, filename: str) -> PlainTextResponse:
             "Content-Disposition": f'inline; filename="{filename}"',
         },
     )
+
+
+def _default_board_pzs_title(board_title: str) -> str:
+    """Derive ``<slug>.pzs`` from a ``<slug>.board.md`` document title."""
+    stem = (board_title or "").strip()
+    if stem.lower().endswith(".board.md"):
+        stem = stem[: -len(".board.md")]
+    stem = stem.strip(" .") or "board"
+    return f"{stem}.pzs"
+
+
+def _pzs_save_result(doc: Dict[str, Any], created: bool) -> Dict[str, Any]:
+    """Return the compact save response consumed by the viewer."""
+    return {
+        "ok": True,
+        "id": doc.get("id"),
+        "title": doc.get("title"),
+        "created": created,
+        "version": doc.get("version_count"),
+    }
 
 
 def _get_session_or_404(db, session_id: str, user: Optional[str]):
@@ -127,7 +150,7 @@ def _email_source_key(content: str) -> tuple[str, str]:
 
 
 from routes.document_helpers import (
-    DocumentCreate, DocumentUpdate, DocumentPatch,
+    DocumentCreate, DocumentUpdate, DocumentPatch, PzsSaveRequest,
     _doc_to_dict, _version_to_dict,
     _verify_doc_owner, _owner_session_filter,
     _verify_folder_owner,
@@ -815,6 +838,134 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
             return _pzs_response(pzs, filename)
         finally:
             db.close()
+
+    # ---- PUT /api/document/{doc_id}/pzs — save from the scene viewer ----
+    @router.put("/api/document/{doc_id}/pzs")
+    async def save_document_pzs(
+        request: Request, doc_id: str, req: PzsSaveRequest
+    ) -> Dict[str, Any]:
+        """Persist the scene edited in PzsWebVisualizer.
+
+        ``.pzs`` sources are updated in place and gain a new version.
+        ``.board.md`` sources keep their Markdown and write/update a sibling
+        ``.pzs`` in the same library folder. Validation and conversion use the
+        pure ``src.pzs_builder`` functions in-process — no shell, subprocess or
+        filesystem access.
+        """
+        user = get_current_user(request)
+        content = req.content or ""
+        if not content.strip():
+            raise HTTPException(400, "Scene content is empty")
+        if len(content.encode("utf-8")) > MAX_PZS_SAVE_BYTES:
+            raise HTTPException(413, "Scene is too large to save")
+
+        try:
+            from src.pzs_builder import verify_pzs
+
+            problems, _summary = await asyncio.to_thread(verify_pzs, content)
+        except Exception as exc:
+            logger.exception("PZS save validation failed for document %s", doc_id)
+            raise HTTPException(500, "Scene validation failed") from exc
+        if problems:
+            shown = "; ".join(problems[:5])
+            raise HTTPException(422, f"Saved scene failed validation: {shown}")
+
+        db = SessionLocal()
+        try:
+            source = db.query(Document).filter(Document.id == doc_id).first()
+            if not source:
+                raise HTTPException(404, "Document not found")
+            _verify_doc_owner(db, source, user)
+            source_title = (source.title or "").strip()
+            source_session_id = source.session_id
+            source_folder_id = source.folder_id
+            source_content = source.current_content or ""
+        finally:
+            db.close()
+
+        lowered = source_title.lower()
+        if lowered.endswith(".pzs"):
+            updated = await update_document(
+                request,
+                doc_id,
+                DocumentUpdate(
+                    content=content,
+                    summary="Saved from PzsWebVisualizer",
+                    # A real change gets its own version immediately; an
+                    # unchanged re-save is a no-op instead of a duplicate.
+                    force_version=content != source_content,
+                ),
+            )
+            return _pzs_save_result(updated, created=False)
+
+        if not lowered.endswith(".board.md"):
+            raise HTTPException(
+                400,
+                "Only .pzs and .board.md documents can be saved from the scene viewer",
+            )
+
+        try:
+            from src.pzs_builder import SpecError, build_markdown_outline
+
+            _pzs, _warnings, meta = await asyncio.to_thread(build_markdown_outline, source_content)
+        except SpecError as exc:
+            raise HTTPException(422, f"Board build failed: {exc}") from exc
+        except Exception as exc:
+            logger.exception("PZS save build failed for document %s", doc_id)
+            raise HTTPException(500, "Board build failed") from exc
+
+        # Prefer an explicit front-matter name; otherwise derive from the board
+        # filename. The builder's built-in default ("board.pzs") would make
+        # every unnamed board in one folder collide.
+        document_meta = meta.get("document") or {}
+        front_matter = document_meta.get("front_matter") or {}
+        declared_name = str(front_matter.get("name") or "").strip()
+        sibling_title = _safe_pzs_filename(
+            declared_name,
+            _default_board_pzs_title(source_title),
+        )
+
+        db = SessionLocal()
+        try:
+            q = db.query(Document).filter(
+                Document.title == sibling_title,
+                Document.is_active == True,
+                or_(Document.archived == False, Document.archived.is_(None)),
+                Document.deleted_at.is_(None),
+                Document.folder_id == source_folder_id,
+                Document.session_id == source_session_id,
+            )
+            if user:
+                q = q.filter(Document.owner == user)
+            sibling = q.first()
+            sibling_id = sibling.id if sibling else None
+            sibling_content = (sibling.current_content or "") if sibling else ""
+        finally:
+            db.close()
+
+        if sibling_id:
+            updated = await update_document(
+                request,
+                sibling_id,
+                DocumentUpdate(
+                    content=content,
+                    summary="Saved from PzsWebVisualizer",
+                    force_version=content != sibling_content,
+                ),
+            )
+            return _pzs_save_result(updated, created=False)
+
+        created = await create_document(
+            request,
+            DocumentCreate(
+                session_id=source_session_id,
+                title=sibling_title,
+                language="text",
+                content=content,
+                folder_id=source_folder_id,
+            ),
+        )
+        return _pzs_save_result(created, created=True)
 
     # ---- POST /api/document/{doc_id}/archive — soft-archive / restore ----
     @router.post("/api/document/{doc_id}/archive")

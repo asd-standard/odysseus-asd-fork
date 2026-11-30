@@ -35,6 +35,7 @@ export function pzsViewerUrl(doc, apiBase) {
   const base = (apiBase || window.location.origin || '').replace(/\/$/, '');
   const viewer = new URL('/pzs-viewer/', window.location.origin);
   viewer.searchParams.set('pzsUrl', `${base}/api/document/${encodeURIComponent(doc.id)}/pzs`);
+  viewer.searchParams.set('saveUrl', `${base}/api/document/${encodeURIComponent(doc.id)}/pzs`);
   viewer.searchParams.set('title', (doc && doc.title) || 'scene.pzs');
   return viewer.toString();
 }

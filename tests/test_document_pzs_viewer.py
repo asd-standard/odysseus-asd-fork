@@ -23,6 +23,7 @@ clear_fake_database_modules()
 import core.database as cdb
 import routes.document_routes as droutes
 from core.database import Document
+from routes.document_helpers import PzsSaveRequest
 
 _TMPDB = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
 _ENGINE = create_engine(
@@ -44,18 +45,22 @@ Body text
 """
 
 RAW_PZS = "0\t0\t0\nStringMediaObject\tstring:ffffff:Hello\t0\t10\t20\n"
+NEW_PZS = "0\t0\t0\nStringMediaObject\tstring:00ff00:Saved%20scene\t0\t30\t40\n"
 
 
 def _req(user="alice"):
-    return SimpleNamespace(state=SimpleNamespace(current_user=user))
+    return SimpleNamespace(
+        state=SimpleNamespace(current_user=user),
+        app=SimpleNamespace(state=SimpleNamespace(auth_manager=None)),
+    )
 
 
-def _endpoint(path):
+def _endpoint(method, path):
     router = droutes.setup_document_routes(MagicMock(), None)
     for route in router.routes:
-        if getattr(route, "path", None) == path and "GET" in getattr(route, "methods", set()):
+        if getattr(route, "path", None) == path and method in getattr(route, "methods", set()):
             return route.endpoint
-    raise RuntimeError(f"GET {path} not found")
+    raise RuntimeError(f"{method} {path} not found")
 
 
 def _bind_test_db():
@@ -116,7 +121,7 @@ def _seed_owner(owner="alice"):
 async def test_board_document_is_compiled_to_pzs():
     previous = _bind_test_db()
     try:
-        endpoint = _endpoint("/api/document/{doc_id}/pzs")
+        endpoint = _endpoint("GET", "/api/document/{doc_id}/pzs")
         board_id, _pzs_id, _other_id = _seed_owner()
 
         response = await endpoint(_req("alice"), board_id)
@@ -135,7 +140,7 @@ async def test_board_document_is_compiled_to_pzs():
 async def test_pzs_document_is_served_verbatim():
     previous = _bind_test_db()
     try:
-        endpoint = _endpoint("/api/document/{doc_id}/pzs")
+        endpoint = _endpoint("GET", "/api/document/{doc_id}/pzs")
         _board_id, pzs_id, _other_id = _seed_owner()
 
         response = await endpoint(_req("alice"), pzs_id)
@@ -150,7 +155,7 @@ async def test_pzs_document_is_served_verbatim():
 async def test_other_document_types_are_rejected():
     previous = _bind_test_db()
     try:
-        endpoint = _endpoint("/api/document/{doc_id}/pzs")
+        endpoint = _endpoint("GET", "/api/document/{doc_id}/pzs")
         _board_id, _pzs_id, other_id = _seed_owner()
 
         with pytest.raises(HTTPException) as exc:
@@ -165,7 +170,7 @@ async def test_other_document_types_are_rejected():
 async def test_cross_owner_access_is_hidden():
     previous = _bind_test_db()
     try:
-        endpoint = _endpoint("/api/document/{doc_id}/pzs")
+        endpoint = _endpoint("GET", "/api/document/{doc_id}/pzs")
         board_id, _pzs_id, _other_id = _seed_owner("bob")
 
         with pytest.raises(HTTPException) as exc:
@@ -180,7 +185,7 @@ async def test_cross_owner_access_is_hidden():
 async def test_non_ascii_board_name_is_header_safe():
     previous = _bind_test_db()
     try:
-        endpoint = _endpoint("/api/document/{doc_id}/pzs")
+        endpoint = _endpoint("GET", "/api/document/{doc_id}/pzs")
         board_id = str(uuid.uuid4())
         db = _TS()
         try:
@@ -213,7 +218,7 @@ async def test_non_ascii_board_name_is_header_safe():
 async def test_blocking_overlap_is_rejected():
     previous = _bind_test_db()
     try:
-        endpoint = _endpoint("/api/document/{doc_id}/pzs")
+        endpoint = _endpoint("GET", "/api/document/{doc_id}/pzs")
         board_id = str(uuid.uuid4())
         db = _TS()
         try:
@@ -238,5 +243,137 @@ async def test_blocking_overlap_is_rejected():
 
         assert exc.value.status_code == 422
         assert "overlapping text" in exc.value.detail
+    finally:
+        droutes.SessionLocal = previous
+
+
+@pytest.mark.asyncio
+async def test_save_pzs_updates_document_and_version():
+    previous = _bind_test_db()
+    try:
+        endpoint = _endpoint("PUT", "/api/document/{doc_id}/pzs")
+        _board_id, pzs_id, _other_id = _seed_owner()
+
+        response = await endpoint(_req("alice"), pzs_id, PzsSaveRequest(content=NEW_PZS))
+
+        assert response["ok"] is True
+        assert response["created"] is False
+        assert response["id"] == pzs_id
+        assert response["title"] == "raw.pzs"
+        assert response["version"] >= 2
+        db = _TS()
+        try:
+            doc = db.query(Document).filter(Document.id == pzs_id).first()
+            assert doc.current_content == NEW_PZS
+        finally:
+            db.close()
+    finally:
+        droutes.SessionLocal = previous
+
+
+@pytest.mark.asyncio
+async def test_save_board_creates_then_updates_sibling_pzs():
+    previous = _bind_test_db()
+    try:
+        endpoint = _endpoint("PUT", "/api/document/{doc_id}/pzs")
+        board_id, _pzs_id, _other_id = _seed_owner()
+
+        first = await endpoint(_req("alice"), board_id, PzsSaveRequest(content=NEW_PZS))
+        assert first["ok"] is True
+        assert first["created"] is True
+        assert first["title"] == "test-board.pzs"
+        sibling_id = first["id"]
+
+        updated_content = NEW_PZS.replace("Saved%20scene", "Saved%20again")
+        second = await endpoint(_req("alice"), board_id, PzsSaveRequest(content=updated_content))
+        assert second["ok"] is True
+        assert second["created"] is False
+        assert second["id"] == sibling_id
+        assert second["version"] >= 2
+
+        db = _TS()
+        try:
+            siblings = db.query(Document).filter(Document.title == "test-board.pzs").all()
+            assert len(siblings) == 1
+            assert siblings[0].current_content == updated_content
+        finally:
+            db.close()
+    finally:
+        droutes.SessionLocal = previous
+
+
+@pytest.mark.asyncio
+async def test_save_rejects_cross_owner_access():
+    previous = _bind_test_db()
+    try:
+        endpoint = _endpoint("PUT", "/api/document/{doc_id}/pzs")
+        board_id, _pzs_id, _other_id = _seed_owner("bob")
+
+        with pytest.raises(HTTPException) as exc:
+            await endpoint(_req("alice"), board_id, PzsSaveRequest(content=NEW_PZS))
+
+        assert exc.value.status_code == 404
+    finally:
+        droutes.SessionLocal = previous
+
+
+@pytest.mark.asyncio
+async def test_save_rejects_non_scene_document():
+    previous = _bind_test_db()
+    try:
+        endpoint = _endpoint("PUT", "/api/document/{doc_id}/pzs")
+        _board_id, _pzs_id, other_id = _seed_owner()
+
+        with pytest.raises(HTTPException) as exc:
+            await endpoint(_req("alice"), other_id, PzsSaveRequest(content=NEW_PZS))
+
+        assert exc.value.status_code == 400
+    finally:
+        droutes.SessionLocal = previous
+
+
+@pytest.mark.asyncio
+async def test_save_rejects_invalid_pzs():
+    previous = _bind_test_db()
+    try:
+        endpoint = _endpoint("PUT", "/api/document/{doc_id}/pzs")
+        _board_id, pzs_id, _other_id = _seed_owner()
+
+        with pytest.raises(HTTPException) as exc:
+            await endpoint(_req("alice"), pzs_id, PzsSaveRequest(content="not a pzs file"))
+
+        assert exc.value.status_code == 422
+    finally:
+        droutes.SessionLocal = previous
+
+
+@pytest.mark.asyncio
+async def test_save_board_without_front_matter_name_uses_board_stem():
+    previous = _bind_test_db()
+    try:
+        endpoint = _endpoint("PUT", "/api/document/{doc_id}/pzs")
+        board_id = str(uuid.uuid4())
+        db = _TS()
+        try:
+            db.add(
+                Document(
+                    id=board_id,
+                    session_id=None,
+                    title="myboard.board.md",
+                    language="text",
+                    current_content="# Title\nBody text\n",
+                    version_count=1,
+                    is_active=True,
+                    owner="alice",
+                )
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        response = await endpoint(_req("alice"), board_id, PzsSaveRequest(content=NEW_PZS))
+
+        assert response["created"] is True
+        assert response["title"] == "myboard.pzs"
     finally:
         droutes.SessionLocal = previous

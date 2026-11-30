@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <meta name="description" content="Native browser visualizer and editor for ZooUI .pzs scenes" />
         <title>PzsWebVisualizer</title>
-      <script type="module" crossorigin src="./assets/index-Cvt2bikp.js"></script>
+      <script type="module" crossorigin src="./assets/index-Cy_wI0qI.js"></script>
       <link rel="stylesheet" crossorigin href="./assets/index-DFoQygK4.css">
     </head>
     <body>
@@ -15,9 +15,8 @@
 
             <div class="group">
                 <button id="open-pzs" type="button" title="Open a .pzs scene (Ctrl+O)">Open</button>
-                <button id="save-pzs" type="button" title="Download the current scene as .pzs (Ctrl+S)">
-                    Download
-                </button>
+                <button id="save-library" type="button" hidden title="Save this scene to the host library">Save</button>
+                <button id="save-pzs" type="button" title="Download the current scene as .pzs">Download</button>
                 <button id="copy-pzs" type="button" title="Copy the current .pzs to the clipboard">Copy .pzs</button>
                 <button id="reload-assets" type="button" title="Reload bundled SVG assets">Reload assets</button>
             </div>
@@ -88,7 +87,9 @@
                     elongate
                 </li>
                 <li><strong>Delete</strong> — remove selection</li>
-                <li><strong>Ctrl+O / Ctrl+S</strong> — open / save scene</li>
+                <li><strong>Ctrl+O</strong> — open a local scene</li>
+                <li><strong>Ctrl+S</strong> — save to the host library when available, otherwise download</li>
+                <li><strong>Download / Copy .pzs</strong> — local copy of the serialised scene</li>
                 <li><strong>H / Shift+H</strong> — go to / set home point</li>
             </ul>
             <p class="hint">Elongation copies: Ctrl = 1D, Shift = X only, Ctrl+Shift = Y only.</p>

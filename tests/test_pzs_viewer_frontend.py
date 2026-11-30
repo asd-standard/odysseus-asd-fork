@@ -30,6 +30,7 @@ def test_shared_helper_builds_the_viewer_url():
     helper = (_REPO / "static" / "js" / "pzsViewer.js").read_text(encoding="utf-8")
     assert "/pzs-viewer/" in helper
     assert "pzsUrl" in helper
+    assert "saveUrl" in helper
     assert "/api/document/" in helper
     assert "isSceneDocument" in helper
 

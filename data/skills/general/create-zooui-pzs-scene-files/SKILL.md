@@ -53,8 +53,10 @@ keeps the agent's token cost to a single `make_library_file` call.
 
    > Open `<slug>.board.md` from the Library and click **Preview scene**. The
    > scene viewer compiles it in-app; no download or local script is required.
-   > For offline use, `pzs_from_outline <slug>.board.md` still builds
-   > `<slug>.pzs` (install the CLIs once with
+   > Edits made in the viewer can be saved back to the Library with **Save**
+   > (`Ctrl+S`): a board source keeps its Markdown and writes/updates a sibling
+   > `<slug>.pzs`. For offline use, `pzs_from_outline <slug>.board.md` still
+   > builds `<slug>.pzs` (install the CLIs once with
    > `data/personal_docs/install_cli.sh`).
 
    The agent cannot run Python or touch the filesystem on this branch. Do not
