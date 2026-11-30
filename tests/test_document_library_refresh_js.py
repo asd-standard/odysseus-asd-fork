@@ -37,6 +37,17 @@ def test_document_library_listens_and_refetches_tree_and_grid():
     assert "Promise.all([folderFetch(), libraryFetch(false)])" in LIB
 
 
+def test_library_refreshes_from_viewer_and_on_return():
+    assert "const LIBRARY_REFRESH_CHANNEL = 'odysseus-library';" in LIB
+    assert "new BroadcastChannel(LIBRARY_REFRESH_CHANNEL)" in LIB
+    assert "event.data.type === 'library-refresh'" in LIB
+    assert "document.addEventListener('visibilitychange'" in LIB
+    assert "document.visibilityState === 'visible'" in LIB
+    assert "window.addEventListener('focus'" in LIB
+    assert "LIBRARY_RETURN_REFRESH_MIN_MS = 1500" in LIB
+    assert "_libraryRefreshPending = true" in LIB
+
+
 def test_all_agent_surfaces_schedule_the_refresh():
     for source, import_path in (
         (CHAT, "./libraryRefresh.js"),

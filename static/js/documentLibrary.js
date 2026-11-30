@@ -46,6 +46,10 @@ export function initLibrary(config) {
 
 // ── Library state ──
 let _libraryOpen = false;
+// Cross-tab refresh from PzsWebVisualizer. Keep this name in sync with
+// PzsWebVisualizer/src/io/librarybridge.ts.
+const LIBRARY_REFRESH_CHANNEL = 'odysseus-library';
+let _libraryRefreshChannel = null;
 // Track which tabs have already played their domino-in cascade so we only
 // animate the *first* time content loads per page session — tab swaps and
 // re-renders after that are instant.
@@ -4758,7 +4762,56 @@ let _libraryPreviewUnreg = null; // escMenuStack unregister for the preview pane
   // library tool result, so an open Library window reflects the new tree
   // without a manual reload. Refresh only while the modal actually exists;
   // opening it already fetches fresh data.
-  window.addEventListener('library-refresh', () => {
+  let _libraryRefreshInFlight = null;
+  let _libraryRefreshPending = false;
+  let _libraryReturnRefreshAt = 0;
+  const LIBRARY_RETURN_REFRESH_MIN_MS = 1500;
+
+  function refreshOpenLibrary() {
     if (!_libraryOpen || !document.getElementById('doclib-modal')) return;
-    Promise.all([folderFetch(), libraryFetch(false)]).catch(() => {});
+    if (_libraryRefreshInFlight) {
+      // A save landed while a refresh was running; fetch once more afterwards
+      // so the second change is never swallowed.
+      _libraryRefreshPending = true;
+      return _libraryRefreshInFlight;
+    }
+    _libraryRefreshInFlight = Promise.all([folderFetch(), libraryFetch(false)])
+      .catch(() => {})
+      .finally(() => {
+        _libraryRefreshInFlight = null;
+        if (_libraryRefreshPending) {
+          _libraryRefreshPending = false;
+          refreshOpenLibrary();
+        }
+      });
+    return _libraryRefreshInFlight;
+  }
+
+  function refreshOpenLibraryOnReturn() {
+    if (!_libraryOpen || !document.getElementById('doclib-modal')) return;
+    const now = Date.now();
+    if (now - _libraryReturnRefreshAt < LIBRARY_RETURN_REFRESH_MIN_MS) return;
+    _libraryReturnRefreshAt = now;
+    refreshOpenLibrary();
+  }
+
+  window.addEventListener('library-refresh', refreshOpenLibrary);
+
+  // A scene saved from PzsWebVisualizer runs in its own tab. The viewer
+  // broadcasts over this same-origin channel after a successful save; the
+  // focus/visibility listeners are the fallback for older bundles/browsers.
+  try {
+    _libraryRefreshChannel = new BroadcastChannel(LIBRARY_REFRESH_CHANNEL);
+    _libraryRefreshChannel.addEventListener('message', (event) => {
+      if (event && event.data && event.data.type === 'library-refresh') {
+        refreshOpenLibrary();
+      }
+    });
+  } catch (_) {
+    _libraryRefreshChannel = null;
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') refreshOpenLibraryOnReturn();
   });
+  window.addEventListener('focus', refreshOpenLibraryOnReturn);

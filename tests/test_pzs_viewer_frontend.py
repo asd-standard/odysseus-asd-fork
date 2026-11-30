@@ -48,3 +48,11 @@ def test_editor_has_scene_preview_button():
     assert "doc-scene-preview-btn" in editor
     assert "isSceneDocument" in editor
     assert "openPzsViewer" in editor
+
+
+def test_viewer_bundle_notifies_open_library_after_save():
+    assets = sorted((_REPO / "static" / "pzs-viewer" / "assets").glob("index-*.js"))
+    assert assets
+    bundle = assets[0].read_text(encoding="utf-8", errors="replace")
+    assert "odysseus-library" in bundle
+    assert "library-refresh" in bundle
