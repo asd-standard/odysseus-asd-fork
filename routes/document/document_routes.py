@@ -73,6 +73,17 @@ def _default_board_pzs_title(board_title: str) -> str:
     return f"{stem}.pzs"
 
 
+def _normalize_pzs_title(raw: str, fallback: str) -> str:
+    """Return a document title (Unicode preserved, path separators removed)."""
+    name = (raw or "").strip().replace("\\", "_").replace("/", "_")
+    name = "".join(ch for ch in name if ch >= " ").strip(" .")
+    if not name:
+        name = fallback
+    if not name.lower().endswith(".pzs"):
+        name += ".pzs"
+    return name[:120]
+
+
 def _pzs_save_result(doc: Dict[str, Any], created: bool) -> Dict[str, Any]:
     """Return the compact save response consumed by the viewer."""
     return {
@@ -920,7 +931,7 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
         document_meta = meta.get("document") or {}
         front_matter = document_meta.get("front_matter") or {}
         declared_name = str(front_matter.get("name") or "").strip()
-        sibling_title = _safe_pzs_filename(
+        sibling_title = _normalize_pzs_title(
             declared_name,
             _default_board_pzs_title(source_title),
         )

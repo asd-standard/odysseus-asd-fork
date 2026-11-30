@@ -377,3 +377,41 @@ async def test_save_board_without_front_matter_name_uses_board_stem():
         assert response["title"] == "myboard.pzs"
     finally:
         droutes.SessionLocal = previous
+
+
+@pytest.mark.asyncio
+async def test_save_board_preserves_unicode_title():
+    previous = _bind_test_db()
+    try:
+        endpoint = _endpoint("PUT", "/api/document/{doc_id}/pzs")
+        board_id = str(uuid.uuid4())
+        db = _TS()
+        try:
+            db.add(
+                Document(
+                    id=board_id,
+                    session_id=None,
+                    title="citta.board.md",
+                    language="text",
+                    current_content="---\nname: città.pzs\n---\n# Città\nTesto\n",
+                    version_count=1,
+                    is_active=True,
+                    owner="alice",
+                )
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        response = await endpoint(_req("alice"), board_id, PzsSaveRequest(content=NEW_PZS))
+
+        assert response["created"] is True
+        assert response["title"] == "città.pzs"
+        db = _TS()
+        try:
+            doc = db.query(Document).filter(Document.title == "città.pzs").first()
+            assert doc is not None
+        finally:
+            db.close()
+    finally:
+        droutes.SessionLocal = previous
