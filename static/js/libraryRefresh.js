@@ -11,7 +11,7 @@ const LIBRARY_TOOLS = new Set([
   'create_document',
 ]);
 
-const MUTATING_DOC_ACTIONS = new Set(['move', 'delete', 'tidy']);
+const MUTATING_DOC_ACTIONS = new Set(['move', 'rename', 'delete', 'tidy']);
 
 const REFRESH_DEBOUNCE_MS = 600;
 

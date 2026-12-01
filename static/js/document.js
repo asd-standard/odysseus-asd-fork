@@ -12402,6 +12402,18 @@ import { isBoardDocument, isSceneDocument, openPzsViewer } from './pzsViewer.js'
     }
   }
 
+  /** Apply a title already changed server-side (e.g. an LLM rename). */
+  export function applyServerTitle(docId, title) {
+    if (!docId || !title) return;
+    const doc = docs.get(docId);
+    if (doc) doc.title = title;
+    if (docId === activeDocId) {
+      const titleInput = document.getElementById('doc-title-input');
+      if (titleInput) titleInput.value = title;
+    }
+    renderTabs();
+  }
+
   /** Auto-detect title from content if still "Untitled" */
   function autoTitleFromContent(content, docId) {
     const id = docId || activeDocId;
@@ -12613,6 +12625,7 @@ const documentModule = {
   loadSessionDocs,
   ensureDocPanel,
   saveDocument,
+  applyServerTitle,
   handleDocUpdate,
   handleDocSuggestions,
   streamDocOpen,

@@ -202,6 +202,13 @@ export function handleUIControl(uiData) {
         if (btn) btn.click();
       }
 
+    } else if (uiEvent === 'rename_document' || uiData.ui_event === 'rename_document') {
+      // The LLM renamed a doc through manage_documents; keep an already-open
+      // editor tab in sync with the server-side title.
+      if (documentModule && documentModule.applyServerTitle) {
+        documentModule.applyServerTitle(uiData.doc_id, uiData.title);
+      }
+
     } else if (uiEvent === 'open_email_reply' || uiData.ui_event === 'open_email_reply') {
       try {
         var activeCtx = documentModule && documentModule.getActiveEmailComposerContext

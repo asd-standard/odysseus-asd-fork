@@ -855,6 +855,38 @@ def library_action_approval_review(
                 "display_content": f'move "{doc_title}"{location} to Trash',
             }
 
+        if action == "rename":
+            from src.agent_tools.document_tools import _resolve_rename_request
+
+            db = SessionLocal()
+            try:
+                doc, new_title, error = _resolve_rename_request(db, owner, args)
+                if error or doc is None:
+                    return None
+                old_title = doc.title
+                if new_title == old_title:
+                    return None
+                folder_label = ""
+                if getattr(doc, "folder_id", None):
+                    folder_label = folder_path(db, owner, doc.folder)
+            finally:
+                db.close()
+            location = f' (in "{folder_label}")' if folder_label else ""
+            return {
+                "category": LIBRARY_FOLDER_APPROVAL_CATEGORY,
+                "question": (
+                    f'Do you want to rename "{old_title}"{location} to '
+                    f'"{new_title}"?'
+                ),
+                "description": (
+                    "The assistant wants to rename this library document. "
+                    "Approving runs only this exact action once."
+                ),
+                "display_content": (
+                    f'rename "{old_title}"{location} to "{new_title}"'
+                ),
+            }
+
         if action != "move":
             return None
         from src.agent_tools.document_tools import _resolve_move_request

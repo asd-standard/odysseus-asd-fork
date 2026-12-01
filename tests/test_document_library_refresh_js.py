@@ -20,7 +20,7 @@ def test_refresh_helper_targets_library_mutations():
     assert "'manage_library_folders'" in REFRESH
     assert "'create_document'" in REFRESH
     assert "'manage_documents'" in REFRESH
-    assert "MUTATING_DOC_ACTIONS = new Set(['move', 'delete', 'tidy'])" in REFRESH
+    assert "MUTATING_DOC_ACTIONS = new Set(['move', 'rename', 'delete', 'tidy'])" in REFRESH
     assert "JSON.parse(json.command" in REFRESH
 
 

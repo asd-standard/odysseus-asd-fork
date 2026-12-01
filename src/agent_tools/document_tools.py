@@ -429,6 +429,47 @@ def _resolve_delete_request(db, owner: Optional[str], args: dict):
     return doc, None
 
 
+def _resolve_rename_request(db, owner: Optional[str], args: dict):
+    """Resolve a ``manage_documents action=rename`` target.
+
+    Rename is id-only so the approval card and the executed action always name
+    the same document. ``title`` is the new name; ``name`` is accepted as an
+    alias. Returns ``(doc, new_title, error)``.
+    """
+    from core.database import Document
+
+    doc_id = args.get("document_id") or args.get("id") or args.get("uid")
+    new_title = args.get("title") if "title" in args else args.get("name")
+    if not doc_id:
+        return None, None, {
+            "error": (
+                "manage_documents rename: 'document_id' is required. "
+                "Use list_library_files or manage_documents list to get the id."
+            ),
+            "exit_code": 1,
+        }
+    if new_title is None:
+        return None, None, {
+            "error": (
+                "manage_documents rename: 'title' (the new name) is required."
+            ),
+            "exit_code": 1,
+        }
+    new_title = str(new_title).strip()
+    if not new_title:
+        return None, None, {
+            "error": "manage_documents rename: the new title cannot be empty.",
+            "exit_code": 1,
+        }
+    doc = _get_owned_document(db, Document, str(doc_id), owner)
+    if not doc:
+        return None, None, {
+            "error": f"Document '{doc_id}' not found",
+            "exit_code": 1,
+        }
+    return doc, new_title, None
+
+
 def _approved_document_version_error(doc: Any, ctx: dict) -> Optional[Dict]:
     """Reject a sealed document action when its target changed meanwhile."""
     expected_version = ctx.get("expected_document_version")
@@ -1509,6 +1550,40 @@ class ManageDocumentTool:
                         ),
                     },
                 }
+
+            elif action == "rename":
+                doc, new_title, rename_error = _resolve_rename_request(
+                    db, owner, args
+                )
+                if rename_error:
+                    return rename_error
+                old_title = doc.title
+                if new_title != old_title:
+                    doc.title = new_title
+                    db.commit()
+                result = {
+                    "response": (
+                        f'Document is already named "{old_title}"'
+                        if new_title == old_title
+                        else f'Renamed document "{old_title}" to "{new_title}"'
+                    ),
+                    "exit_code": 0,
+                    "document": {
+                        "id": doc.id,
+                        "title": new_title,
+                        "language": doc.language,
+                        "folder_id": doc.folder_id,
+                    },
+                }
+                if new_title != old_title:
+                    # Ask the frontend to update an editor tab that already has
+                    # this document open; the server-side title is already saved.
+                    result.update({
+                        "ui_event": "rename_document",
+                        "doc_id": doc.id,
+                        "title": new_title,
+                    })
+                return result
 
             elif action == "delete":
                 doc, delete_error = _resolve_delete_request(db, owner, args)
