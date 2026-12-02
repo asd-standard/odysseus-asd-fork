@@ -41306,6 +41306,33 @@ body.theme-frosted .modal {
   min-height: 32px;
 }
 .ask-user-other-send:disabled { opacity: 0.5; cursor: default; }
+/* Desktop-alert opt-in / blocked hint on a live confirmation card. */
+.ask-user-notify-btn {
+  display: inline-block;
+  margin-top: 10px;
+  padding: 5px 10px;
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--fg-muted);
+  font-size: 11px;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: border-color 0.12s ease, color 0.12s ease;
+}
+.ask-user-notify-btn:hover:not(:disabled) {
+  border-color: var(--accent, var(--red));
+  color: var(--accent, var(--red));
+}
+.ask-user-notify-btn:disabled { opacity: 0.6; cursor: default; }
+.ask-user-notify-btn.blocked { color: var(--color-danger, #e06c75); }
+.ask-user-notify-hint {
+  margin-top: 10px;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--fg-muted);
+  opacity: 0.8;
+}
 
 @media (max-width: 640px) {
   .ask-user-card {

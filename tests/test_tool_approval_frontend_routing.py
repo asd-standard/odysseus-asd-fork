@@ -73,7 +73,9 @@ def test_ask_user_renderer_accepts_scoped_root_and_submit_callback():
     assert "const onSubmit = typeof renderOptions.onSubmit === 'function'" in renderer
     assert "kind: 'answer'" in renderer
     assert "kind: 'tool_approval'" in renderer
-    assert "if (accepted !== false) card.remove();" in renderer
+    assert "if (accepted !== false) {" in renderer
+    assert "closeConfirmationNotification(card);" in renderer
+    assert "card.remove();" in renderer
     assert "document.dispatchEvent(new CustomEvent('odysseus:tool-approval', { detail }))" in renderer
 
 

@@ -12,6 +12,11 @@ import { bindMenuDismiss } from './escMenuStack.js';
 import { loadPanel } from './panels.js';
 import { matchModelKey } from './model/matchKey.js';
 import { getTools } from './appConfig.js';
+import {
+  notifyConfirmation,
+  closeConfirmationNotification,
+  enableConfirmationNotifications,
+} from './confirmNotify.js';
 
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>';
 const REPORT_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><line x1="10" y1="9" x2="8" y2="9"/></svg>';
@@ -2251,7 +2256,10 @@ export function displayMetrics(messageElement, metrics) {
 /** Remove any unanswered multiple-choice cards currently in the chat. */
 export function removeAskUserCards(root) {
   const scope = root || document.getElementById('chat-history') || document;
-  scope.querySelectorAll('.ask-user-card').forEach((node) => node.remove());
+  scope.querySelectorAll('.ask-user-card').forEach((node) => {
+    closeConfirmationNotification(node);
+    node.remove();
+  });
 }
 
 // While a choice card is visible, let plain 1–3 activate the corresponding
@@ -2326,6 +2334,7 @@ export function renderAskUserCard(payload, options) {
   closeBtn.className = 'modal-close ask-user-close';
   closeBtn.setAttribute('aria-label', 'Dismiss question');
   closeBtn.addEventListener('click', () => {
+    closeConfirmationNotification(card);
     card.remove();
     const input = uiModule.el('message');
     if (input) input.focus();
@@ -2375,9 +2384,13 @@ export function renderAskUserCard(payload, options) {
         payload: aq,
         card,
       });
-      if (accepted !== false) card.remove();
+      if (accepted !== false) {
+        closeConfirmationNotification(card);
+        card.remove();
+      }
       return;
     }
+    closeConfirmationNotification(card);
     card.remove();
     const input = uiModule.el('message');
     if (input) input.value = text;
@@ -2426,8 +2439,12 @@ export function renderAskUserCard(payload, options) {
               payload: aq,
               card,
             });
-            if (accepted !== false) card.remove();
+            if (accepted !== false) {
+              closeConfirmationNotification(card);
+              card.remove();
+            }
           } else {
+            closeConfirmationNotification(card);
             card.remove();
             document.dispatchEvent(new CustomEvent('odysseus:tool-approval', { detail }));
           }
@@ -2472,12 +2489,56 @@ export function renderAskUserCard(payload, options) {
   other.appendChild(otherSend);
   if (!isToolApproval) card.appendChild(other);
 
+  // Desktop-alert opt-in lives on the card itself so it cannot be missed like
+  // a transient toast. Only shown when the browser can still ask the user.
+  if (renderOptions.notify === true) {
+    if (typeof Notification === 'undefined') {
+      const hint = document.createElement('div');
+      hint.className = 'ask-user-notify-hint';
+      hint.textContent = 'Desktop notifications are not supported in this browser.';
+      card.appendChild(hint);
+    } else if (window.isSecureContext === false) {
+      const hint = document.createElement('div');
+      hint.className = 'ask-user-notify-hint';
+      hint.textContent = 'Desktop notifications require localhost or HTTPS.';
+      card.appendChild(hint);
+    } else if (Notification.permission === 'default') {
+      const notifyBtn = document.createElement('button');
+      notifyBtn.type = 'button';
+      notifyBtn.className = 'ask-user-notify-btn';
+      notifyBtn.textContent = '🔔 Enable desktop alerts';
+      notifyBtn.addEventListener('click', async () => {
+        notifyBtn.disabled = true;
+        const result = await enableConfirmationNotifications(aq, card);
+        if (result === 'granted') {
+          notifyBtn.remove();
+        } else if (result === 'denied') {
+          notifyBtn.textContent = 'Desktop notifications blocked';
+          notifyBtn.classList.add('blocked');
+        } else if (result === 'default') {
+          notifyBtn.disabled = false; // prompt dismissed; allow another try
+        } else {
+          notifyBtn.remove();
+        }
+      });
+      card.appendChild(notifyBtn);
+    } else if (Notification.permission === 'denied') {
+      const hint = document.createElement('div');
+      hint.className = 'ask-user-notify-hint';
+      hint.textContent = 'Desktop notifications are blocked in your browser settings.';
+      card.appendChild(hint);
+    }
+  }
+
   chatBox.appendChild(card);
   if (renderOptions.scroll !== false) {
     card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
   if (renderOptions.focus !== false) {
     try { card.focus(); } catch (_) {}
+  }
+  if (renderOptions.notify === true) {
+    try { notifyConfirmation(aq, card); } catch (_) {}
   }
   return card;
 }

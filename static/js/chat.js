@@ -3931,7 +3931,7 @@ import { scheduleLibraryRefresh } from './libraryRefresh.js';
                 // versions have identical behavior.
                 _cancelThinkingTimer();
                 _removeThinkingSpinner();
-                chatRenderer.renderAskUserCard(json.data || {});
+                chatRenderer.renderAskUserCard(json.data || {}, { notify: true });
 
               } else if (json.type === 'plan_update') {
                 if (_isBg) continue;

@@ -164,6 +164,7 @@ function _renderPaneAskUserCard(paneIdx, sessionId, payload, hist, aiMsgEl, orig
   }
   const card = renderAskUserCard(payload, {
     root: hist,
+    notify: true,
     onSubmit: (submission) => _resumePaneChoiceWhenIdle(
       paneIdx,
       sessionId,
