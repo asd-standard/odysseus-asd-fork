@@ -129,6 +129,7 @@ let _libraryArchivedView = false;   // Documents tab showing archived docs?
 // ── Library folders ──
 let _libraryFolders = [];       // nested tree from GET /api/folders
 let _libraryFolderId = null;    // null = "All files", 'unfiled', or a folder id
+let _doclibFolderResizeCleanup = null;  // drag observer cleanup for the folder splitter
 let _libraryUnfiledCount = 0;
 let _libraryPreviewId = null;   // id of the doc currently shown in the preview panel
 let _libraryPreviewUnreg = null; // escMenuStack unregister for the preview panel
@@ -646,6 +647,128 @@ let _libraryPreviewUnreg = null; // escMenuStack unregister for the preview pane
       };
     }
     return { folderId: null, label: 'Unfiled (root)' };
+  }
+
+  // ── Resizable folder sidebar (Documents tab) ──
+  const DOCLIB_FOLDER_WIDTH_KEY = 'doclib-folder-width';
+  const DOCLIB_FOLDER_MIN_WIDTH = 160;
+  const DOCLIB_FOLDER_DEFAULT_WIDTH = 200;
+  const DOCLIB_FOLDER_MAX_WIDTH = 600;
+  const DOCLIB_FOLDER_CONTENT_MIN = 300;
+  const DOCLIB_FOLDER_MOBILE_BREAKPOINT = 768;
+
+  function _readFolderWidth() {
+    try {
+      const raw = parseInt(localStorage.getItem(DOCLIB_FOLDER_WIDTH_KEY), 10);
+      if (Number.isFinite(raw)) return raw;
+    } catch (_) {}
+    return DOCLIB_FOLDER_DEFAULT_WIDTH;
+  }
+
+  function _saveFolderWidth(width) {
+    try { localStorage.setItem(DOCLIB_FOLDER_WIDTH_KEY, String(width)); } catch (_) {}
+  }
+
+  function _clampFolderWidth(value, row) {
+    const rowWidth = row && row.getBoundingClientRect
+      ? row.getBoundingClientRect().width
+      : 0;
+    const max = rowWidth > 0
+      ? Math.max(
+          DOCLIB_FOLDER_MIN_WIDTH,
+          Math.min(DOCLIB_FOLDER_MAX_WIDTH, rowWidth - DOCLIB_FOLDER_CONTENT_MIN),
+        )
+      : DOCLIB_FOLDER_MAX_WIDTH;
+    const n = Number(value);
+    if (!Number.isFinite(n)) return DOCLIB_FOLDER_DEFAULT_WIDTH;
+    return Math.min(max, Math.max(DOCLIB_FOLDER_MIN_WIDTH, n));
+  }
+
+  function _wireFolderResize(modal) {
+    const sidebar = modal.querySelector('#doclib-folder-sidebar');
+    const handle = modal.querySelector('#doclib-folder-resize-handle');
+    const row = sidebar ? sidebar.parentElement : null;
+    if (!sidebar || !handle || !row) return () => {};
+
+    let currentWidth = _readFolderWidth();
+    let startX = 0;
+    let startWidth = 0;
+    let dragging = false;
+
+    const isDesktop = () => window.innerWidth >= DOCLIB_FOLDER_MOBILE_BREAKPOINT;
+
+    const applyWidth = (value) => {
+      const clamped = _clampFolderWidth(value, row);
+      sidebar.style.width = clamped + 'px';
+      return clamped;
+    };
+
+    const sync = () => {
+      if (!isDesktop()) {
+        sidebar.style.width = DOCLIB_FOLDER_DEFAULT_WIDTH + 'px';
+        return;
+      }
+      applyWidth(currentWidth);
+    };
+
+    const onPointerMove = (event) => {
+      if (!dragging) return;
+      const width = _clampFolderWidth(
+        startWidth + (event.clientX - startX),
+        row,
+      );
+      sidebar.style.width = width + 'px';
+      currentWidth = width;
+    };
+
+    const stopDragging = (event) => {
+      if (!dragging) return;
+      dragging = false;
+      handle.classList.remove('dragging');
+      document.body.classList.remove('doclib-folder-resizing');
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', stopDragging);
+      window.removeEventListener('pointercancel', stopDragging);
+      if (event && event.type === 'pointerup') {
+        _saveFolderWidth(Math.round(sidebar.getBoundingClientRect().width));
+      }
+    };
+
+    const onPointerDown = (event) => {
+      if (!isDesktop()) return;
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      event.preventDefault();
+      dragging = true;
+      startX = event.clientX;
+      startWidth = sidebar.getBoundingClientRect().width;
+      handle.classList.add('dragging');
+      document.body.classList.add('doclib-folder-resizing');
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', stopDragging);
+      window.addEventListener('pointercancel', stopDragging);
+    };
+
+    handle.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('resize', sync);
+
+    let observer = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => sync());
+      observer.observe(row);
+    }
+
+    sync();
+
+    return () => {
+      handle.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('resize', sync);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', stopDragging);
+      window.removeEventListener('pointercancel', stopDragging);
+      handle.classList.remove('dragging');
+      document.body.classList.remove('doclib-folder-resizing');
+      if (observer) observer.disconnect();
+    };
   }
 
   async function _moveDocToFolder(docId, folderId) {
@@ -2468,6 +2591,10 @@ let _libraryPreviewUnreg = null; // escMenuStack unregister for the preview pane
         return;
       }
     }
+    if (_doclibFolderResizeCleanup) {
+      try { _doclibFolderResizeCleanup(); } catch (_) {}
+      _doclibFolderResizeCleanup = null;
+    }
     _libraryOpen = true;
     _libraryImportMode = !!(opts && opts.import);
     _librarySelectMode = false;
@@ -2623,13 +2750,14 @@ let _libraryPreviewUnreg = null; // escMenuStack unregister for the preview pane
               <button class="memory-toolbar-btn" id="doclib-create-btn" title="Create new blank document"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:3px;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg> Create</button>
             </div>
             <div style="display:flex;flex:1;min-height:0;">
-              <div id="doclib-folder-sidebar" style="width:200px;min-width:160px;flex-shrink:0;border-right:1px solid var(--border);overflow-y:auto;padding:4px 4px 8px 6px;">
+              <div id="doclib-folder-sidebar" style="width:200px;min-width:160px;flex-shrink:0;overflow-y:auto;padding:4px 4px 8px 6px;">
                 <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;padding:0 4px;">
                   <span style="font-size:10px;opacity:0.6;text-transform:uppercase;letter-spacing:0.05em;">Folders</span>
                   <button class="memory-toolbar-btn" id="doclib-new-folder-btn" title="New folder" style="padding:1px 7px;font-size:12px;line-height:1;">+</button>
                 </div>
                 <div id="doclib-folder-tree"></div>
               </div>
+              <div id="doclib-folder-resize-handle" class="doclib-folder-resize-handle" role="separator" aria-orientation="vertical" title="Drag to resize folders"></div>
               <div style="flex:1;display:flex;flex-direction:column;min-width:0;padding-left:10px;">
                 <p class="memory-desc doclib-desc">Open documents in a session, clone to a new or import new files. <span id="doclib-folder-crumb" style="font-weight:600;opacity:0.75;"></span></p>
                 <div class="memory-toolbar">
@@ -2662,6 +2790,7 @@ let _libraryPreviewUnreg = null; // escMenuStack unregister for the preview pane
       </div>
     `;
     document.body.appendChild(modal);
+    _doclibFolderResizeCleanup = _wireFolderResize(modal);
 
     // Make modal draggable (same logic as other modals)
     {
@@ -4729,6 +4858,10 @@ let _libraryPreviewUnreg = null; // escMenuStack unregister for the preview pane
     _librarySelectedIds.clear();
     _libraryImportMode = false;
     _libraryImportDestination = null;
+    if (_doclibFolderResizeCleanup) {
+      try { _doclibFolderResizeCleanup(); } catch (_) {}
+      _doclibFolderResizeCleanup = null;
+    }
     libraryHidePreview();
     clearTimeout(_librarySearchDebounce);
 

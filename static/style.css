@@ -16100,6 +16100,44 @@ span[id$="-logo"] svg:not([width]) {
 .doclib-modal-content > .modal-header {
   background: var(--bg);
 }
+/* Draggable divider between the Library folder sidebar and the files view. */
+.doclib-folder-resize-handle {
+  flex: 0 0 6px;
+  width: 6px;
+  align-self: stretch;
+  position: relative;
+  z-index: 2;
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+}
+.doclib-folder-resize-handle::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 1px;
+  background: var(--border);
+  transition: background 0.12s ease, width 0.12s ease;
+}
+.doclib-folder-resize-handle:hover,
+.doclib-folder-resize-handle.dragging {
+  background: color-mix(in srgb, var(--accent, var(--red)) 8%, transparent);
+}
+.doclib-folder-resize-handle:hover::before,
+.doclib-folder-resize-handle.dragging::before {
+  background: var(--accent, var(--red));
+  width: 2px;
+}
+body.doclib-folder-resizing {
+  cursor: col-resize;
+  user-select: none;
+  -webkit-user-select: none;
+}
+@media (max-width: 767px) {
+  .doclib-folder-resize-handle { display: none; }
+}
 .doclib-stats {
   font-size: 11px;
   color: var(--fg-muted);
