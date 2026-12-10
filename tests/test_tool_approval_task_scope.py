@@ -350,10 +350,10 @@ def test_route_context_agent_frontend_and_cache_bust_wire_the_contract():
     assert "CHAT_SESSION_APPROVAL_CONTEXT_MARKER" in capabilities
     assert "CHAT_SESSION_APPROVAL_CONTEXT_MARKER" in models
 
-    version = "20261119researchrefs1"
+    version = "20261210folderzip1"
     assert f"chat.js?v={version}" in app
     assert f"chat.js?v={version}" in index
-    approval_version = "20261119researchrefs1"
+    approval_version = "20261210folderzip1"
     assert f"chatRenderer.js?v={approval_version}" in frontend
     assert f"chatRenderer.js?v={approval_version}" in app
     assert f"chatRenderer.js?v={approval_version}" in index

@@ -1,10 +1,16 @@
 """Document routes — CRUD for living documents with version history."""
 
 import asyncio
+import io
+import os
+import re
 import uuid
 import logging
+import zipfile
+from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
+from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query, Request, UploadFile, File, Form
 from fastapi.responses import PlainTextResponse
@@ -164,10 +170,56 @@ from routes.document_helpers import (
     DocumentCreate, DocumentUpdate, DocumentPatch, PzsSaveRequest,
     _doc_to_dict, _version_to_dict,
     _verify_doc_owner, _owner_session_filter,
-    _verify_folder_owner,
+    _verify_folder_owner, _folder_owner_filter,
     _slug, _resolve_user_upload_path, _assert_pdf_marker_upload_owned, _derive_title,
     _PDF_RENDER_SCALE,
 )
+
+
+# Folder archives are built in memory, so keep a generous but finite guard.
+MAX_FOLDER_ZIP_DOCS = 2000
+MAX_FOLDER_ZIP_BYTES = 256 * 1024 * 1024
+
+_DOCUMENT_ZIP_EXT = {
+    "javascript": ".js", "python": ".py", "html": ".html", "css": ".css",
+    "markdown": ".md", "json": ".json", "yaml": ".yml", "bash": ".sh",
+    "sql": ".sql", "rust": ".rs", "go": ".go", "java": ".java", "c": ".c",
+    "cpp": ".cpp", "typescript": ".ts", "ruby": ".rb", "php": ".php",
+    "text": ".txt", "xml": ".xml", "toml": ".toml", "ini": ".ini",
+}
+
+
+def _safe_zip_component(raw: Any, fallback: str = "item", limit: int = 60) -> str:
+    """A filesystem-safe component for a zip entry (no separators/control chars)."""
+    name = str(raw or "").strip()
+    name = re.sub(r"[\\/:*?\"<>|\x00-\x1f]+", "_", name)
+    name = re.sub(r"[^\w\-. ]+", "_", name, flags=re.UNICODE)
+    name = re.sub(r"\s+", " ", name).strip(" .")
+    if len(name) > limit:
+        name = name[:limit].rstrip(" .")
+    return name or fallback
+
+
+def _unique_zip_component(name: str, used: set) -> str:
+    """Disambiguate duplicate file/folder names within one zip directory."""
+    if name not in used:
+        used.add(name)
+        return name
+    stem, ext = os.path.splitext(name)
+    i = 1
+    while f"{stem}-{i}{ext}" in used:
+        i += 1
+    name = f"{stem}-{i}{ext}"
+    used.add(name)
+    return name
+
+
+def _document_zip_filename(title: Any, language: Any, fallback: str, used: set) -> str:
+    ext = _DOCUMENT_ZIP_EXT.get((language or "text").lower(), ".txt")
+    base = _safe_zip_component(title, fallback or "document", 60)
+    if not re.search(r"\.[A-Za-z0-9]{1,8}$", base):
+        base += ext
+    return _unique_zip_component(base, used)
 
 
 def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
@@ -1069,18 +1121,8 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
         ids = data.get("ids") or []
         if not ids:
             raise HTTPException(400, "No documents specified")
-        _ext = {
-            "javascript": ".js", "python": ".py", "html": ".html", "css": ".css",
-            "markdown": ".md", "json": ".json", "yaml": ".yml", "bash": ".sh",
-            "sql": ".sql", "rust": ".rs", "go": ".go", "java": ".java", "c": ".c",
-            "cpp": ".cpp", "typescript": ".ts", "ruby": ".rb", "php": ".php",
-            "text": ".txt", "xml": ".xml", "toml": ".toml", "ini": ".ini",
-        }
         db = SessionLocal()
         try:
-            import io
-            import re
-            import zipfile
             from fastapi import Response
             docs = db.query(Document).filter(Document.id.in_(ids)).all()
             buf = io.BytesIO()
@@ -1092,15 +1134,9 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                         _verify_doc_owner(db, doc, user)
                     except HTTPException:
                         continue   # skip docs the user doesn't own
-                    ext = _ext.get(doc.language or "text", ".txt")
-                    base = (doc.title or "document").strip() or "document"
-                    base = re.sub(r"[^\w\-. ]+", "", base)[:60].strip() or doc.id
-                    name = base if "." in base else base + ext
-                    i = 1
-                    while name in used:
-                        name = f"{base}-{i}" + ("" if "." in base else ext)
-                        i += 1
-                    used.add(name)
+                    name = _document_zip_filename(
+                        doc.title, doc.language, doc.id, used
+                    )
                     zf.writestr(name, doc.current_content or "")
                     wrote += 1
             if not wrote:
@@ -1109,6 +1145,119 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                 content=buf.getvalue(),
                 media_type="application/zip",
                 headers={"Content-Disposition": 'attachment; filename="documents.zip"'},
+            )
+        finally:
+            db.close()
+
+    # ---- POST /api/documents/export-folder-zip — recursive folder archive ----
+    @router.post("/api/documents/export-folder-zip")
+    async def documents_export_folder_zip(request: Request):
+        """Zip a folder and every subfolder, preserving the tree and empty dirs."""
+        user = get_current_user(request)
+        try:
+            data = await request.json()
+        except Exception as e:
+            logger.warning("Failed to parse folder export body, defaulting to empty", exc_info=e)
+            data = {}
+        folder_id = str((data or {}).get("folder_id") or "").strip()
+        if not folder_id:
+            raise HTTPException(400, "No folder specified")
+
+        db = SessionLocal()
+        try:
+            from fastapi import Response
+            root = db.query(Folder).filter(Folder.id == folder_id).first()
+            if not root:
+                raise HTTPException(404, "Folder not found")
+            _verify_folder_owner(db, root, user)
+
+            folders = _folder_owner_filter(db.query(Folder), user).all()
+            by_id = {f.id: f for f in folders}
+            if root.id not in by_id:
+                by_id[root.id] = root
+
+            children = defaultdict(list)
+            for folder in by_id.values():
+                if folder.parent_id in by_id:
+                    children[folder.parent_id].append(folder)
+            for kids in children.values():
+                kids.sort(key=lambda f: ((f.name or "").lower(), f.id))
+
+            # Sanitized path components relative to the selected folder. The
+            # selected folder itself is the zip root, so ancestors never leak in.
+            paths = {}
+            used_children = defaultdict(set)
+            stack = [root]
+            seen = set()
+            while stack:
+                folder = stack.pop()
+                if folder.id in seen:
+                    continue
+                seen.add(folder.id)
+                parent_path = () if folder.id == root.id else paths.get(folder.parent_id, ())
+                comp = _unique_zip_component(
+                    _safe_zip_component(folder.name, "folder", 60),
+                    used_children[folder.parent_id],
+                )
+                paths[folder.id] = parent_path + (comp,)
+                for child in reversed(children.get(folder.id, [])):
+                    stack.append(child)
+
+            folder_ids = list(paths)
+            q = db.query(Document).filter(
+                Document.is_active == True,
+                Document.folder_id.in_(folder_ids),
+            )
+            q = q.filter(or_(Document.archived == False, Document.archived.is_(None)))
+            if user:
+                q = q.filter(Document.owner == user)
+            docs = q.order_by(Document.title.asc(), Document.id.asc()).all()
+
+            if len(docs) > MAX_FOLDER_ZIP_DOCS:
+                raise HTTPException(
+                    413,
+                    f"Folder is too large to download as one zip "
+                    f"(max {MAX_FOLDER_ZIP_DOCS:,} documents). Download a subfolder instead.",
+                )
+            total_bytes = sum(
+                len((doc.current_content or "").encode("utf-8")) for doc in docs
+            )
+            if total_bytes > MAX_FOLDER_ZIP_BYTES:
+                raise HTTPException(
+                    413,
+                    "Folder is too large to download as one zip "
+                    f"(max {MAX_FOLDER_ZIP_BYTES // (1024 * 1024)} MB). "
+                    "Download a subfolder instead.",
+                )
+
+            buf = io.BytesIO()
+            used_entries = defaultdict(set)
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                # Explicit entries keep empty folders (and the root) in the archive.
+                for parts in paths.values():
+                    if len(parts) > 1:
+                        used_entries[parts[:-1]].add(parts[-1])
+                    zf.writestr("/".join(parts) + "/", b"")
+                for doc in docs:
+                    parts = paths.get(doc.folder_id) or paths[root.id]
+                    name = _document_zip_filename(
+                        doc.title, doc.language, doc.id, used_entries[parts]
+                    )
+                    zf.writestr("/".join(parts + (name,)), doc.current_content or "")
+
+            zip_name = _safe_zip_component(root.name, "folder", 60) + ".zip"
+            ascii_name = zip_name.encode("ascii", "ignore").decode("ascii").strip() or "folder.zip"
+            disposition = (
+                f'attachment; filename="{ascii_name}"; '
+                f"filename*=UTF-8''{quote(zip_name)}"
+            )
+            return Response(
+                content=buf.getvalue(),
+                media_type="application/zip",
+                headers={
+                    "Content-Disposition": disposition,
+                    "Cache-Control": "no-store",
+                },
             )
         finally:
             db.close()
