@@ -308,6 +308,29 @@ def stash_data(data_dir: Path) -> Path:
     return stash
 
 
+def preserve_runtime_caches(stash: Path, data_dir: Path) -> None:
+    """Carry non-secret runtime caches forward when the archive omitted them.
+
+    Full-instance backups deliberately omit large caches. FastEmbed otherwise
+    re-downloads its ONNX model during app startup, which can leave the
+    container "starting"/unhealthy for minutes on a slow connection. If the
+    restored data has no model but the pre-restore tree does, reuse it.
+    """
+    source = stash / "fastembed_cache"
+    if not source.is_dir() or not any(source.rglob("*.onnx")):
+        return
+    target = data_dir / "fastembed_cache"
+    if target.is_dir() and any(target.rglob("*.onnx")):
+        return
+    try:
+        if target.exists():
+            shutil.rmtree(target)
+        shutil.copytree(source, target, symlinks=True)
+        print(f"preserved FastEmbed cache from previous data: {source}")
+    except OSError as exc:
+        print(f"warning: could not preserve FastEmbed cache ({exc}); startup may re-download it")
+
+
 def restore_stash(stash: Path, data_dir: Path) -> None:
     if data_dir.exists():
         failed = data_dir.with_name(
@@ -472,6 +495,7 @@ def main() -> int:
         stash = stash_data(data_dir)
         try:
             shutil.copytree(extracted / "data", data_dir, dirs_exist_ok=True)
+            preserve_runtime_caches(stash, data_dir)
             fix_permissions(data_dir, uid, gid)
             code = run_compose(compose_dir, project, ["up", "-d", args.service], check=False)
             if code != 0:

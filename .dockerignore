@@ -10,6 +10,7 @@ dist/
 build/
 .env
 .env.bak.*
+.env.before-*
 # Deployment secrets and migration bundles must never enter the image.
 deploy/.env
 deploy/.env.*
@@ -31,6 +32,7 @@ secrets.env~
 **/#secrets.env#
 !secrets.env.example
 /data/
+/data.before-restore-*/
 /logs/
 /backups/
 .git/

@@ -143,10 +143,40 @@ class BackupService:
         except Exception as exc:
             directory_error = str(exc)
 
-        restore_command = os.getenv(
-            "ODYSSEUS_RESTORE_COMMAND",
-            "sudo /home/ldr/odysseus/app/scripts/odysseus-restore --latest",
+        restore_script = os.getenv("ODYSSEUS_RESTORE_SCRIPT", "").strip()
+        if not restore_script:
+            legacy = os.getenv(
+                "ODYSSEUS_RESTORE_COMMAND",
+                "sudo /home/ldr/odysseus/app/scripts/odysseus-restore --latest",
+            ).strip()
+            restore_script = re.sub(r"\s+--(?:latest|yes)\b", "", legacy).strip()
+        if not restore_script:
+            restore_script = "sudo scripts/odysseus-restore"
+
+        host_directory = config.host_directory_for(directory) if directory else ""
+        host_base = host_directory or directory or "<host-backup-dir>"
+        backups: List[Dict[str, Any]] = []
+        if directory:
+            try:
+                backups = self.list_backups()
+            except Exception:
+                backups = []
+        latest = backups[0] if backups else None
+        manual = next((item for item in backups if item.get("reason") == "manual"), None)
+        target = manual or latest
+        target_name = target["name"] if target else ""
+        latest_name = latest["name"] if latest else ""
+        target_host_path = (
+            os.path.join(host_base, target_name)
+            if target_name
+            else os.path.join(host_base, "<backup>.tar.gz")
         )
+        latest_host_path = (
+            os.path.join(host_base, latest_name)
+            if latest_name
+            else os.path.join(host_base, "<backup>.tar.gz")
+        )
+        restore_latest = f"{restore_script} --yes --latest"
         return {
             "settings": settings,
             "state": state,
@@ -157,9 +187,18 @@ class BackupService:
             "free_bytes": free_bytes,
             "total_bytes": total_bytes,
             "free_display": _format_bytes(free_bytes) if free_bytes is not None else "",
-            "host_directory": config.host_directory_for(directory) if directory else "",
+            "host_directory": host_directory,
             "next_run": config.next_run_iso(settings, state),
-            "restore_command": restore_command,
+            # Kept for older frontends; new UI uses the explicit variants.
+            "restore_command": restore_latest,
+            "restore_script": restore_script,
+            "restore_backup_name": target_name,
+            "restore_host_path": target_host_path,
+            "restore_latest_backup_name": latest_name,
+            "restore_latest_host_path": latest_host_path,
+            "restore_verify_command": f"{restore_script} --verify {target_host_path}",
+            "restore_latest_command": restore_latest,
+            "restore_file_command": f"{restore_script} --yes {target_host_path}",
         }
 
     def create_backup(self, reason: str = "manual") -> Dict[str, Any]:

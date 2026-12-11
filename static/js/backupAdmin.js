@@ -110,8 +110,12 @@ function renderSettings(data) {
   if (research) research.checked = settings.include_research !== false;
   if (notify) notify.checked = settings.notify_on_failure !== false;
 
-  const restore = el('backup-restore-cmd');
-  if (restore) restore.textContent = data.restore_command || '';
+  const verify = el('backup-verify-cmd');
+  if (verify) verify.textContent = data.restore_verify_command || '';
+  const latest = el('backup-latest-cmd');
+  if (latest) latest.textContent = data.restore_latest_command || data.restore_command || '';
+  const file = el('backup-file-cmd');
+  if (file) file.textContent = data.restore_file_command || '';
   const host = el('backup-host-dir');
   if (host) host.textContent = data.host_directory ? `Host path: ${data.host_directory}` : '';
   renderRoots(data.roots);
@@ -236,12 +240,12 @@ async function runBackup() {
   }
 }
 
-async function copyRestoreCommand() {
-  const command = el('backup-restore-cmd')?.textContent || '';
+async function copyCommand(targetId, label) {
+  const command = el(targetId)?.textContent || '';
   if (!command) return;
   try {
     await navigator.clipboard.writeText(command);
-    setMsg('Restore command copied.', 'success');
+    setMsg(`${label} copied.`, 'success');
     return;
   } catch (e) {
     // Clipboard API is unavailable on some plain-HTTP deployments.
@@ -255,7 +259,7 @@ async function copyRestoreCommand() {
     textarea.select();
     const copied = document.execCommand('copy');
     document.body.removeChild(textarea);
-    setMsg(copied ? 'Restore command copied.' : 'Select the command text and copy it.', copied ? 'success' : 'error');
+    setMsg(copied ? `${label} copied.` : 'Select the command text and copy it.', copied ? 'success' : 'error');
   } catch (e) {
     setMsg('Select the command text and copy it.', 'error');
   }
@@ -267,7 +271,9 @@ export function initBackupAdmin() {
   el('backup-save-btn')?.addEventListener('click', saveSettings);
   el('backup-run-btn')?.addEventListener('click', runBackup);
   el('backup-refresh-btn')?.addEventListener('click', loadAll);
-  el('backup-copy-restore-btn')?.addEventListener('click', copyRestoreCommand);
+  el('backup-copy-verify-btn')?.addEventListener('click', () => copyCommand('backup-verify-cmd', 'Verify command'));
+  el('backup-copy-latest-btn')?.addEventListener('click', () => copyCommand('backup-latest-cmd', 'Latest-restore command'));
+  el('backup-copy-file-btn')?.addEventListener('click', () => copyCommand('backup-file-cmd', 'Specific-file restore command'));
 }
 
 export async function refreshBackupAdmin() {
