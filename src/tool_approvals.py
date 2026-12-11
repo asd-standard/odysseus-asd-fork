@@ -27,7 +27,7 @@ from src.tool_approval_scopes import (
 from src.tool_capabilities import ToolCapabilities, capabilities_for_action
 
 
-DEFAULT_APPROVAL_TTL_SECONDS = 10 * 60
+DEFAULT_APPROVAL_TTL_SECONDS = 30 * 60
 DEFAULT_MAX_PENDING_APPROVALS = 2048
 
 # Approval categories. External-context approvals keep their original

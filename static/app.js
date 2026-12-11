@@ -856,7 +856,7 @@ function initializeEventListeners() {
       if (bashChk && bashChk.checked) {
         bashChk.checked = false;
         if (bashBtn) bashBtn.classList.remove('active');
-        saveToolPref('bash', (loadToggleState().mode || 'chat'), false);
+        saveToolPref('bash', Storage.loadChatMode(), false);
       }
     }
     const s = loadToggleState(); s.research = active; saveToggleState(s);
@@ -887,7 +887,7 @@ function initializeEventListeners() {
       const _webChk = el('web-toggle');
       if (_webChk && _webChk.checked) {
         _webChk.checked = false;
-        saveToolPref('web', (loadToggleState().mode || 'chat'), false);
+        saveToolPref('web', Storage.loadChatMode(), false);
       }
     }
     const s = loadToggleState(); s.group = active; saveToggleState(s);
@@ -1751,8 +1751,7 @@ function initializeEventListeners() {
     const agentBtn = el('mode-agent-btn');
     const chatBtn = el('mode-chat-btn');
     if (!agentBtn || !chatBtn) return;
-    const state = loadToggleState();
-    let currentMode = state.mode || 'chat';
+    let currentMode = Storage.loadChatMode();
 
     // Immediately hide bash button in chat mode on page load
     if (currentMode === 'chat') {
@@ -1760,30 +1759,33 @@ function initializeEventListeners() {
       if (bashBtn) bashBtn.style.display = 'none';
     }
 
-    function setMode(mode) {
-      currentMode = mode;
-      const st = loadToggleState();
-      st.mode = mode;
-      saveToggleState(st);
-      agentBtn.classList.toggle('active', mode === 'agent');
-      chatBtn.classList.toggle('active', mode === 'chat');
-      agentBtn.setAttribute('aria-pressed', String(mode === 'agent'));
-      chatBtn.setAttribute('aria-pressed', String(mode === 'chat'));
+    function setMode(mode, options = {}) {
+      // Per-tab mode: an explicit user click also updates the default used by
+      // new tabs, while AI/error/compare events stay local to this tab.
+      currentMode = Storage.saveChatMode(mode, {
+        persistGlobal: !!options.persistGlobal,
+      });
+      agentBtn.classList.toggle('active', currentMode === 'agent');
+      chatBtn.classList.toggle('active', currentMode === 'chat');
+      agentBtn.setAttribute('aria-pressed', String(currentMode === 'agent'));
+      chatBtn.setAttribute('aria-pressed', String(currentMode === 'chat'));
       // Slide the pill to the active button
       const toggle = agentBtn.closest('.mode-toggle');
-      if (toggle) toggle.classList.toggle('mode-chat', mode === 'chat');
+      if (toggle) toggle.classList.toggle('mode-chat', currentMode === 'chat');
       // Delay tool glow-up for a staggered effect
-      setTimeout(() => applyModeToToggles(mode), 500);
+      setTimeout(() => applyModeToToggles(currentMode), 500);
     }
     window.__odysseusSetChatMode = setMode;
     agentBtn.addEventListener('click', () => {
       // Agent mode turns off research if active
       const resChk = el('research-toggle');
       if (resChk && resChk.checked) _syncResearchIndicator(false);
-      setMode('agent');
+      setMode('agent', { source: 'user', persistGlobal: true });
     });
-    chatBtn.addEventListener('click', () => setMode('chat'));
-	    setMode(currentMode);
+    chatBtn.addEventListener('click', () => {
+      setMode('chat', { source: 'user', persistGlobal: true });
+    });
+	    setMode(currentMode, { source: 'init', persistGlobal: false });
 	  })();
 
   (function initPlanToggle() {
@@ -1876,14 +1878,14 @@ function initializeEventListeners() {
     const btn = el(btnId);
     if (!btn) return;
     // Restore per-mode saved state for both Agent and Chat modes.
-    const mode = (loadToggleState().mode) || 'chat';
+    const mode = Storage.loadChatMode();
     const saved = loadToolPref(stateKey, mode);
     const chk = el(checkboxId);
     if (chk) chk.checked = saved;
     btn.classList.toggle('active', saved);
     btn.setAttribute('aria-pressed', String(saved));
     btn.addEventListener('click', () => {
-      const curMode = (loadToggleState().mode) || 'chat';
+      const curMode = Storage.loadChatMode();
       const chk = el(checkboxId);
       chk.checked = !chk.checked;
       btn.classList.toggle('active', chk.checked);
@@ -2158,7 +2160,7 @@ function initializeEventListeners() {
         if (webChk && webChk.checked) {
           webChk.checked = false;
           if (webBtn) webBtn.classList.remove('active');
-          saveToolPref('web', (st.mode || 'chat'), false);
+          saveToolPref('web', Storage.loadChatMode(), false);
         }
       }
 
@@ -2176,16 +2178,11 @@ function initializeEventListeners() {
           if (webChk && webChk.checked) {
             webChk.checked = false;
             if (webBtn) webBtn.classList.remove('active');
-            saveToolPref('web', (loadToggleState().mode || 'chat'), false);
+            saveToolPref('web', Storage.loadChatMode(), false);
           }
           // Research requires chat mode — force switch from agent
-          const rs = loadToggleState();
-          if (rs.mode === 'agent') {
-            rs.mode = 'chat';
-            saveToggleState(rs);
-            const ab = el('mode-agent-btn'), cb = el('mode-chat-btn');
-            if (ab) ab.classList.remove('active');
-            if (cb) cb.classList.add('active');
+          if (Storage.loadChatMode() === 'agent') {
+            window.__odysseusSetChatMode?.('chat', { source: 'research' });
             applyModeToToggles('chat');
           }
         }
@@ -2451,16 +2448,11 @@ function initializeEventListeners() {
         if (webChk && webChk.checked) {
           webChk.checked = false;
           if (webBtn) webBtn.classList.remove('active');
-          saveToolPref('web', (loadToggleState().mode || 'chat'), false);
+          saveToolPref('web', Storage.loadChatMode(), false);
         }
         // Research requires chat mode
-        const rs2 = loadToggleState();
-        if (rs2.mode === 'agent') {
-          rs2.mode = 'chat';
-          saveToggleState(rs2);
-          const ab2 = el('mode-agent-btn'), cb2 = el('mode-chat-btn');
-          if (ab2) ab2.classList.remove('active');
-          if (cb2) cb2.classList.add('active');
+        if (Storage.loadChatMode() === 'agent') {
+          window.__odysseusSetChatMode?.('chat', { source: 'research' });
           applyModeToToggles('chat');
         }
       }
@@ -2566,30 +2558,13 @@ function initializeEventListeners() {
         // IMPORTANT: don't overwrite the user's persisted per-mode tool prefs
         // (`web_agent`, `bash_agent`, `web_chat`, `bash_chat`). Nobody mode is
         // ephemeral — their agent-mode defaults must come back on toggle-off.
-        const beforeNobody = Storage.getJSON(Storage.KEYS.TOGGLES, {}) || {};
-        if (!beforeNobody.nobody_prev_mode) beforeNobody.nobody_prev_mode = beforeNobody.mode || 'agent';
-        Storage.setJSON(Storage.KEYS.TOGGLES, beforeNobody);
+        // Remember the pre-Nobody mode per tab so another tab cannot decide
+        // which mode this tab restores to.
+        try { sessionStorage.setItem('odysseus-nobody-prev-mode', Storage.loadChatMode()); } catch (_) {}
         const _offIds = ['web-toggle', 'bash-toggle', 'research-toggle'];
         _offIds.forEach(id => { const c = el(id); if (c) c.checked = false; });
         ['web-toggle-btn', 'bash-toggle-btn'].forEach(id => { const b = el(id); if (b) b.classList.remove('active'); });
-        if (typeof window.__odysseusSetChatMode === 'function') {
-          window.__odysseusSetChatMode('chat');
-        } else {
-          const _ab = el('mode-agent-btn'), _cb = el('mode-chat-btn');
-          if (_ab) {
-            _ab.classList.remove('active');
-            _ab.setAttribute('aria-pressed', 'false');
-          }
-          if (_cb) {
-            _cb.classList.add('active');
-            _cb.setAttribute('aria-pressed', 'true');
-          }
-          const _toggle = _ab?.closest('.mode-toggle') || _cb?.closest('.mode-toggle');
-          if (_toggle) _toggle.classList.add('mode-chat');
-          const ts = Storage.getJSON(Storage.KEYS.TOGGLES, {});
-          ts.mode = 'chat';
-          Storage.setJSON(Storage.KEYS.TOGGLES, ts);
-        }
+        window.__odysseusSetChatMode?.('chat', { source: 'nobody' });
         const ts = Storage.getJSON(Storage.KEYS.TOGGLES, {});
         ts.research = false;
         Storage.setJSON(Storage.KEYS.TOGGLES, ts);
@@ -2615,17 +2590,20 @@ function initializeEventListeners() {
         // Heal any previously-persisted false values from the old Nobody bug
         // so agent-mode defaults (web/bash ON) come back.
         const _ts = Storage.getJSON(Storage.KEYS.TOGGLES, {});
-        const _restoreMode = _ts.nobody_prev_mode || 'agent';
+        let _restoreMode = _ts.nobody_prev_mode || 'agent';
+        try {
+          const _tabPrev = sessionStorage.getItem('odysseus-nobody-prev-mode');
+          if (_tabPrev === 'agent' || _tabPrev === 'chat') _restoreMode = _tabPrev;
+          sessionStorage.removeItem('odysseus-nobody-prev-mode');
+        } catch (_) {}
         delete _ts.nobody_prev_mode;
         ['web_agent', 'bash_agent', 'web_chat', 'bash_chat'].forEach(k => {
           if (_ts[k] === false) delete _ts[k];
         });
         Storage.setJSON(Storage.KEYS.TOGGLES, _ts);
-        if (typeof window.__odysseusSetChatMode === 'function') {
-          window.__odysseusSetChatMode(_restoreMode === 'chat' ? 'chat' : 'agent');
-        }
+        window.__odysseusSetChatMode?.(_restoreMode === 'chat' ? 'chat' : 'agent', { source: 'nobody' });
         // Reapply the current mode's real defaults to the visible toggles
-        const _curMode = (Storage.getJSON(Storage.KEYS.TOGGLES, {}) || {}).mode || 'chat';
+        const _curMode = Storage.loadChatMode();
         try { applyModeToToggles(_curMode); } catch (_) {}
       }
       // If toggled off mid-chat (welcome screen hidden), hide the button

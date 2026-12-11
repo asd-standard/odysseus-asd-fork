@@ -81,9 +81,9 @@ function _compareModeLabel() {
 
 function _setToolbarMode(mode, syncModeTools = !state.isActive) {
   const target = mode === 'agent' ? 'agent' : 'chat';
-  const toggleState = Storage.loadToggleState();
-  toggleState.mode = target;
-  Storage.saveToggleState(toggleState);
+  // Compare's temporary mode is tab-local; it must not change what new tabs
+  // start with.
+  Storage.saveChatMode(target, { persistGlobal: false });
   const agentBtn = document.getElementById('mode-agent-btn');
   const chatBtn = document.getElementById('mode-chat-btn');
   const modeToggle = agentBtn?.closest('.mode-toggle') || chatBtn?.closest('.mode-toggle') || document.querySelector('.mode-toggle');
@@ -298,8 +298,7 @@ async function _buildCompareUI() {
   });
 
   // 5. Save current mode and seed the toolbar for this compare type.
-  const _toggleState = Storage.loadToggleState();
-  state._savedMode = _toggleState.mode || 'chat';
+  state._savedMode = Storage.loadChatMode();
   const _targetMode = (state._compareMode === 'agent') ? 'agent' : 'chat';
   _setToolbarMode(_targetMode, false);
   const _ab = document.getElementById('mode-agent-btn'), _cb = document.getElementById('mode-chat-btn');

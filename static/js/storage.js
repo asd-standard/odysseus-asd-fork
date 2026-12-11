@@ -5,6 +5,7 @@
 export const KEYS = {
   THEME: 'odysseus-theme',
   TOGGLES: 'odysseus-toggles',
+  CHAT_MODE_TAB: 'odysseus-chat-mode-tab',
   SIDEBAR_COLLAPSED: 'sidebar-collapsed',
   SIDEBAR_WIDTH: 'sidebar-width',
   SIDEBAR_SIDE: 'sidebar-side',
@@ -109,6 +110,47 @@ export function setToggle(name, value) {
   saveToggleState(state);
 }
 
+// ── Agent/Chat mode ──
+
+function _normalizeChatMode(mode) {
+  return mode === 'agent' || mode === 'chat' ? mode : null;
+}
+
+/**
+ * Current tab's Agent/Chat mode.
+ *
+ * The tab value wins so a background/other tab cannot flip this tab's
+ * composer. The global toggle state is only the default for a brand-new tab.
+ * Agent is the default because it matches the initial markup; Chat is an
+ * explicit choice.
+ */
+export function loadChatMode() {
+  try {
+    const tabMode = _normalizeChatMode(sessionStorage.getItem(KEYS.CHAT_MODE_TAB));
+    if (tabMode) return tabMode;
+  } catch (_) {}
+  const globalMode = _normalizeChatMode(loadToggleState().mode);
+  return globalMode || 'agent';
+}
+
+/**
+ * Persist the current tab's mode. User-driven changes also update the global
+ * default; automatic UI events (AI set_mode, error fallback, compare, tour)
+ * stay tab-local.
+ */
+export function saveChatMode(mode, { persistGlobal = false } = {}) {
+  const next = _normalizeChatMode(mode) || 'agent';
+  try {
+    sessionStorage.setItem(KEYS.CHAT_MODE_TAB, next);
+  } catch (_) {}
+  if (persistGlobal) {
+    const state = loadToggleState();
+    state.mode = next;
+    saveToggleState(state);
+  }
+  return next;
+}
+
 const Storage = {
   KEYS,
   getJSON,
@@ -119,7 +161,9 @@ const Storage = {
   loadToggleState,
   saveToggleState,
   getToggle,
-  setToggle
+  setToggle,
+  loadChatMode,
+  saveChatMode
 };
 
 export default Storage;

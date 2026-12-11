@@ -2449,18 +2449,22 @@ async function _cmdDemo(args, ctx) {
   // Reset to a known starting state so the interactive steps (switch to Agent,
   // turn Web on) actually have something to do.
   try {
-    const _agentBtn = document.getElementById('mode-agent-btn');
-    const _chatBtn  = document.getElementById('mode-chat-btn');
-    if (_agentBtn && _chatBtn) {
-      _agentBtn.classList.remove('active');
-      _chatBtn.classList.add('active');
-      const _t = _agentBtn.closest('.mode-toggle');
-      if (_t) _t.classList.add('mode-chat');
+    if (typeof window.__odysseusSetChatMode === 'function') {
+      window.__odysseusSetChatMode('chat', { source: 'tour' });
+    } else {
+      const _agentBtn = document.getElementById('mode-agent-btn');
+      const _chatBtn  = document.getElementById('mode-chat-btn');
+      if (_agentBtn && _chatBtn) {
+        _agentBtn.classList.remove('active');
+        _chatBtn.classList.add('active');
+        const _t = _agentBtn.closest('.mode-toggle');
+        if (_t) _t.classList.add('mode-chat');
+      }
+      Storage.saveChatMode?.('chat', { persistGlobal: false });
     }
     // Web is persisted per-mode under web_chat / web_agent. Zero both so the
     // toggle is genuinely off when the user reaches the "turn it on" step.
     const _st = Storage.getJSON(Storage.KEYS.TOGGLES, {});
-    _st.mode = 'chat';
     _st.web_chat = false;
     _st.web_agent = false;
     Storage.setJSON(Storage.KEYS.TOGGLES, _st);

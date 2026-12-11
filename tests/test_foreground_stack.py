@@ -556,12 +556,18 @@ def test_library_open_actions_collapse_the_library_instead_of_closing_it():
     assert "Modals.minimize('doclib-modal')" in LIB
     doc_body = LIB[LIB.index("async function libraryOpenDocument(doc)"):]
     doc_body = doc_body[: doc_body.index("async function libraryOpenInSession")]
-    assert "libraryCollapseForDocument();" in doc_body
+    assert "libraryEditDocument(doc);" in doc_body
     assert "closeLibrary();" not in doc_body
+    edit_body = LIB[LIB.index("async function libraryEditDocument(doc)"):]
+    edit_body = edit_body[: edit_body.index("async function libraryOpenDocument")]
+    assert "libraryCollapseForDocument();" in edit_body
     session_body = LIB[LIB.index("async function libraryOpenInSession(doc)"):]
     session_body = session_body[: session_body.index("async function libraryImportDocument")]
-    assert "libraryCollapseForDocument();" in session_body
+    assert "libraryEditInSession(doc);" in session_body
     assert "closeLibrary();" not in session_body
+    edit_session = LIB[LIB.index("async function libraryEditInSession(doc)"):]
+    edit_session = edit_session[: edit_session.index("async function libraryOpenInSession")]
+    assert "libraryCollapseForDocument();" in edit_session
 
 
 def test_dock_is_a_vertical_bar_anchored_to_the_chat_corner():

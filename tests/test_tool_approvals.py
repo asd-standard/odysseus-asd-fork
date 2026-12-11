@@ -83,6 +83,12 @@ def test_wrong_owner_cannot_consume_but_deny_retires_pending_action():
     assert store.peek(denied.approval_id) is None
 
 
+def test_default_approval_lifetime_is_thirty_minutes():
+    store = ToolApprovalStore()
+    pending = _pending(store)
+    assert pending.expires_at - pending.created_at == 30 * 60
+
+
 def test_expired_approval_cannot_be_consumed(monkeypatch):
     store = ToolApprovalStore(ttl_seconds=1)
     pending = _pending(store)

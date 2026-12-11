@@ -74,16 +74,24 @@ export function handleUIControl(uiData) {
       Storage.setJSON(Storage.KEYS.TOGGLES, ts);
 
     } else if (uiEvent === 'set_mode' || uiData.ui_event === 'set_mode') {
-      var modeVal = uiData.mode;
-      var agentBtn = document.getElementById('mode-agent-btn');
-      var chatBtn = document.getElementById('mode-chat-btn');
-      if (agentBtn && chatBtn) {
-        agentBtn.classList.toggle('active', modeVal === 'agent');
-        chatBtn.classList.toggle('active', modeVal !== 'agent');
+      var modeVal = uiData.mode === 'agent' ? 'agent' : 'chat';
+      // AI-driven mode changes are tab-local; they must not rewrite the
+      // default used by other/new tabs.
+      if (typeof window.__odysseusSetChatMode === 'function') {
+        window.__odysseusSetChatMode(modeVal, { source: 'ai' });
+      } else {
+        Storage.saveChatMode(modeVal, { persistGlobal: false });
+        var agentBtn = document.getElementById('mode-agent-btn');
+        var chatBtn = document.getElementById('mode-chat-btn');
+        if (agentBtn && chatBtn) {
+          agentBtn.classList.toggle('active', modeVal === 'agent');
+          chatBtn.classList.toggle('active', modeVal !== 'agent');
+          agentBtn.setAttribute('aria-pressed', modeVal === 'agent' ? 'true' : 'false');
+          chatBtn.setAttribute('aria-pressed', modeVal === 'chat' ? 'true' : 'false');
+          var _modeToggle = agentBtn.closest('.mode-toggle');
+          if (_modeToggle) _modeToggle.classList.toggle('mode-chat', modeVal === 'chat');
+        }
       }
-      var ts2 = Storage.getJSON(Storage.KEYS.TOGGLES, {});
-      ts2.mode = modeVal;
-      Storage.setJSON(Storage.KEYS.TOGGLES, ts2);
       document.querySelectorAll('[data-mode-tool]').forEach(function(b) {
         b.style.display = modeVal === 'agent' ? '' : 'none';
       });

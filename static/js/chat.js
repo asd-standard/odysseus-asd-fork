@@ -33,7 +33,7 @@ import {
   applyModelRouteEventState,
   inheritModelRouteState,
 } from './chatModelProvenance.js';
-import { createTerminalStreamError, isRecoverableStreamError } from './chatStreamErrors.js';
+import { createTerminalStreamError, isRecoverableStreamError, isUnsupportedToolError } from './chatStreamErrors.js';
 import { loadPanel } from './panels.js';
 import { scheduleLibraryRefresh } from './libraryRefresh.js';
 
@@ -1997,7 +1997,7 @@ import { scheduleLibraryRefresh } from './libraryRefresh.js';
 	      // intent gate.
 	      const toggleState = Storage.loadToggleState();
 	      const isPlanMode = !!toggleState.plan_mode && !(el('research-toggle') && el('research-toggle').checked);
-	      let isAgentMode = (toggleState.mode || 'chat') === 'agent';
+	      let isAgentMode = Storage.loadChatMode() === 'agent';
       const isIncognito = isIncognitoForSend;
 	      // File/shell ("workspace") intents used to force agent mode AND unlock
 	      // bash for the turn. The workspace concept is gone: whether to act on
@@ -2075,7 +2075,7 @@ import { scheduleLibraryRefresh } from './libraryRefresh.js';
       currentAbort = abortCtrl;
 
 	      const _tState = Storage.loadToggleState();
-	      const _isAgent = (_tState.mode || 'chat') === 'agent' || !!_tState.plan_mode || workspaceAgentIntent;
+	      const _isAgent = Storage.loadChatMode() === 'agent' || !!_tState.plan_mode || workspaceAgentIntent;
 
       // Timeout: 6 min for research and agent mode, 3 min otherwise
       const timeoutMs = el('research-toggle').checked || _isAgent ? RESEARCH_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
@@ -2232,22 +2232,39 @@ import { scheduleLibraryRefresh } from './libraryRefresh.js';
           if (m) errText = m[1].replace(/\\"/g, '"');
           else if (errBody.length < 200) errText = errBody;
         } catch {}
-        // Auto-switch to chat mode for tool-related errors
-        if (errText.includes('tool') || errText.includes('auto')) {
-          errText = 'This model doesn\'t support agent tools — switched to Chat mode. Try again.';
-          const _ab = document.getElementById('mode-agent-btn');
-          const _cb = document.getElementById('mode-chat-btn');
-          if (_ab && _cb) {
-            _ab.classList.remove('active');
-            _cb.classList.add('active');
-            const _toggle = _ab.closest('.mode-toggle');
-            if (_toggle) _toggle.classList.add('mode-chat');
+        // Only a genuine "model cannot use tools" failure may switch mode.
+        // Approval errors (including an expired tool approval) contain the
+        // word "tool" but are control-plane failures: the model is fine and
+        // the user must stay in Agent mode.
+        if (
+          !approvalForSend
+          && res.status >= 400
+          && res.status < 500
+          && res.status !== 401
+          && res.status !== 403
+          && Storage.loadChatMode() === 'agent'
+          && isUnsupportedToolError(errText)
+        ) {
+          if (typeof window.__odysseusSetChatMode === 'function') {
+            window.__odysseusSetChatMode('chat', { source: 'unsupported-tools' });
+          } else {
+            Storage.saveChatMode('chat', { persistGlobal: false });
+            const _ab = document.getElementById('mode-agent-btn');
+            const _cb = document.getElementById('mode-chat-btn');
+            if (_ab && _cb) {
+              _ab.classList.remove('active');
+              _ab.setAttribute('aria-pressed', 'false');
+              _cb.classList.add('active');
+              _cb.setAttribute('aria-pressed', 'true');
+              const _toggle = _ab.closest('.mode-toggle');
+              if (_toggle) _toggle.classList.add('mode-chat');
+            }
           }
-          if (typeof Storage !== 'undefined' && Storage.KEYS) {
-            const _st = Storage.getJSON(Storage.KEYS.TOGGLES, {});
-            _st.mode = 'chat';
-            Storage.setJSON(Storage.KEYS.TOGGLES, _st);
-          }
+          errText += '\n\nThis model doesn\'t support agent tools — switched to Chat mode. Try again.';
+        } else if (approvalForSend && res.status === 409 && /tool approval/i.test(errText)) {
+          // Approval TTL elapsed (or the card belongs to another thread).
+          // Nothing ran; keep the real server message and Agent mode.
+          errText += '\n\nNothing was executed. Ask the agent to retry the action.';
         }
         typewriterInto(holder.querySelector('.body'), errText);
         enableResearchBtn();
