@@ -688,6 +688,28 @@ class MakeLibraryFileTool:
         }
 
 
+def library_action_may_need_approval(tool_name: str, content: str) -> bool:
+    """Cheap, DB-free classifier for library actions that need a card.
+
+    Used by the agent loop to reject a response that batches multiple
+    approval-required library actions. The loop can otherwise create only the
+    first card and silently drop the rest. The actual review still resolves the
+    target at execution time; this helper intentionally fails high on potential
+    approval actions.
+    """
+    args = _parse_args(content)
+    if tool_name == "make_library_file":
+        folder_arg = args.get("folder") or args.get("folder_id")
+        return not is_unfiled_folder(folder_arg)
+    if tool_name == "manage_library_folders":
+        action = str(args.get("action") or "").strip().casefold()
+        return action in {"create", "move", "rename"}
+    if tool_name == "manage_documents":
+        action = str(args.get("action") or "").strip().casefold()
+        return action in {"move", "rename", "delete", "tidy"}
+    return False
+
+
 def library_action_approval_review(
     tool_name: str,
     content: str,

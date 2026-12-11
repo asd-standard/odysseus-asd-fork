@@ -388,6 +388,9 @@ _DOMAIN_RULES = {
 - Use `make_library_file` to create a new document in the library. Omit `folder` to land in 'Unfiled documents', or pass `folder=<id|path|name>` to create it directly in a folder. Creating outside Unfiled needs explicit human approval through the card shown in chat. For a ZooUI board, create `<slug>.board.md` with `content` (the Markdown board outline: optional front matter, `===` columns, per-line `{...}` directives). Make that one call and stop; the user opens it from the Library and clicks Preview scene to render it in the built-in PzsWebVisualizer (the local `pzs_board_parser`/`pzs_from_outline` CLIs remain optional for offline use). Do not read it back, delete/recreate it, or loop. A `.pzs` name with `spec` is the optional server-side fallback; use the compact `header`+`columns` form first (use `objects` only for pixel-precise layouts).
 - Use `manage_documents action=move` with `document_id` (or a unique `title`) and `folder=<id|path|name>` (or `folder='unfiled'`) to move a file between folders. Every move needs explicit human approval through the card shown in chat.
 - Use `manage_library_folders` to create, move, or rename folders (`action=create|move|rename`). Parent/destination args accept an id, path like 'Work/Reports', or unique name; `unfiled`/`root` means the library root. Every folder action needs explicit human approval through the card shown in chat.
+- Approval cards are ONE AT A TIME. In a single assistant turn, emit at most ONE approval-required library action (create/move/rename/delete/tidy in a folder). Never batch or parallelize these calls. Wait for the card/tool result before proposing the next one.
+- Do NOT write confirmation questions yourself (e.g. \"Do you want to ...?\"). Emit the tool call; the server shows the card and its question. Do not claim an action succeeded or was proposed unless its card/tool result is visible. If no card appears, reissue the same single action once, then stop and ask the user.
+- When checking state, list only the specific folder you need with `list_library_files folder=<id|path|name>`; avoid repeated full-tree listings. Reuse a listing already present in context.
 - These tools work with the document library; do not use any other tool to find or organize library documents.""",
     "settings": """\
 ## Settings/API rules
@@ -502,13 +505,13 @@ Create a new document in the library. Takes a simple filename (no path separator
 
 Fallback: for a `.pzs` filename, pass a `spec` object instead of `content`. The server generates the PZS text — coordinates, wrapping, URL encoding — and stores it directly. Prefer the compact `header` + `columns` form, or `outline` for one column. Markup: `#` title, `##` heading, `###` subheading, `-`/`*` bullet, `>` caption, plain line body. Optional `column_gap`, `column_widths`, `styles`, and `allow_overlap`. Advanced pixel-precise layouts use `objects` (see the create-zooui-pzs-scene-files skill/reference); prefer the compact form to save tokens. Overlapping text boxes are rejected unless `allow_overlap` is true.
 
-With no `folder` the document lands in 'Unfiled documents'; pass `folder` (id, full path like 'Work/Reports', or unique name) to file it directly there. Creating in a real folder needs human approval through the card shown in chat. The document appears immediately in list_library_files and read_library_file. Only creates text documents — no PDFs, images, or binary files.""",
+With no `folder` the document lands in 'Unfiled documents'; pass `folder` (id, full path like 'Work/Reports', or unique name) to file it directly there. Creating in a real folder needs human approval through the card shown in chat. Only one approval-required library action per turn; do not batch this with other folder/file actions. The document appears immediately in list_library_files and read_library_file. Only creates text documents — no PDFs, images, or binary files.""",
 
     "manage_library_folders": """\
 ```manage_library_folders
 {"action": "create|move|rename", "name": "Reports", "folder": "Work/Reports", "parent": "Archive"}
 ```
-Create, move, or rename folders in the document library. `create` takes `name` + optional `parent`; `move` takes `folder` + destination `parent`; `rename` takes `folder` + new `name`. Folder/parent arguments accept an id, a full path like 'Work/Reports', or a unique folder name; `unfiled`/`root` means the library root. Every action is a human-authorised boundary: the turn pauses with an approval card naming the exact folder change, and the action runs only after the user clicks Allow once. Use list_library_files to discover folder ids and paths.""",
+Create, move, or rename folders in the document library. `create` takes `name` + optional `parent`; `move` takes `folder` + destination `parent`; `rename` takes `folder` + new `name`. Folder/parent arguments accept an id, a full path like 'Work/Reports', or a unique folder name; `unfiled`/`root` means the library root. Every action is a human-authorised boundary: the turn pauses with an approval card naming the exact folder change, and the action runs only after the user clicks Allow once. Only one approval-required library action per turn; do not batch create/move/rename calls. Use list_library_files with a specific folder to discover ids and paths.""",
 
     "create_document": """\
 ```create_document
@@ -562,7 +565,7 @@ FIND must be copied EXACTLY from the document. If you read it with `manage_docum
     "manage_mcp": "- ```manage_mcp``` — Manage MCP (Model Context Protocol) tool servers — external tools that extend your capabilities. Args (JSON): {\"action\": \"list|add|delete|reconnect|list_tools\", ...}",
     "manage_webhooks": "- ```manage_webhooks``` — Configure outgoing webhooks (HTTP notifications on events like chat completion). Args (JSON): {\"action\": \"list|add|delete|enable|disable\", ...}",
     "manage_tokens": "- ```manage_tokens``` — Generate or revoke API access tokens for external integrations. Args (JSON): {\"action\": \"list|create|delete\", ...}",
-    "manage_documents": "- ```manage_documents``` — List, read/open, move, rename, delete, or tidy documents in the editor panel. Args (JSON): {\"action\": \"list|read|move|rename|delete|tidy\", ...}. `list` returns rows like `[Title](#document-<id>) — lang, size, updated 5m ago` sorted MOST-RECENT FIRST; the user clicks the anchor to open. `read` (aliases: view/open/get) returns a document's text. Target it one of two ways: by `title` (the name the user said, e.g. 'report.md', with or without extension), or by `document_id` copied from a list anchor. With NEITHER, it reads the document currently OPEN in the editor — that is how you see the active document, whose text is never preloaded into your context. There is no 'most recent document' fallback: never substitute the newest document for the one the user means. `move` takes `document_id` (or a unique `title`) plus a destination `folder`/`folder_id` (folder id, full path like 'Work/Reports', or unique name; 'unfiled' for the root). Every move is a human-authorised boundary: the turn pauses with an approval card naming the destination, and the action runs only after the user clicks Allow once. `rename` takes a required `document_id` plus `title` (the new name) and pauses for an Allow once / Deny card. `delete` requires an explicit `document_id` and moves that document to Trash; it also pauses for the same card. `tidy` can move empty/junk/duplicate documents to Trash and pauses for the same card. Never claim a rename/delete/tidy happened before the user approves. When the user asks \"open/show/read my notes\" or \"what documents do I have\", use this — do NOT shell out, do NOT curl.",
+    "manage_documents": "- ```manage_documents``` — List, read/open, move, rename, delete, or tidy documents in the editor panel. Args (JSON): {\"action\": \"list|read|move|rename|delete|tidy\", ...}. `list` returns rows like `[Title](#document-<id>) — lang, size, updated 5m ago` sorted MOST-RECENT FIRST; the user clicks the anchor to open. `read` (aliases: view/open/get) returns a document's text. Target it one of two ways: by `title` (the name the user said, e.g. 'report.md', with or without extension), or by `document_id` copied from a list anchor. With NEITHER, it reads the document currently OPEN in the editor — that is how you see the active document, whose text is never preloaded into your context. There is no 'most recent document' fallback: never substitute the newest document for the one the user means. `move` takes `document_id` (or a unique `title`) plus a destination `folder`/`folder_id` (folder id, full path like 'Work/Reports', or unique name; 'unfiled' for the root). Every move is a human-authorised boundary: the turn pauses with an approval card naming the destination, and the action runs only after the user clicks Allow once. `rename` takes a required `document_id` plus `title` (the new name) and pauses for an Allow once / Deny card. `delete` requires an explicit `document_id` and moves that document to Trash; it also pauses for the same card. `tidy` can move empty/junk/duplicate documents to Trash and pauses for the same card. Only one approval-required document action per turn; do not batch move/rename/delete/tidy calls. Never claim a rename/delete/tidy happened before the user approves. When the user asks \"open/show/read my notes\" or \"what documents do I have\", use this — do NOT shell out, do NOT curl.",
     "manage_research": "- ```manage_research``` — List, read/open, or delete saved DEEP RESEARCH results from the Library. Args (JSON): {\"action\": \"list|read|delete\", \"id\": \"<id>\", \"search\": \"...\"}. `list` returns rows like `[query](#research-<id>) — N sources` MOST-RECENT FIRST; the user clicks to open. `read` (aliases: open/view/get) takes `id` (bare id or a pasted `#research-<id>` anchor) and returns the report text + sources. Use when the user says \"open/read/find/delete my research\" or \"that report\". This IS how you read a finished report: when the user refers to a just-completed deep-research job (\"check it out\", \"read that report\", \"summarize the research\") WITHOUT giving an id, call `manage_research` with `action:list` to get the most-recent id, then `action:read` with that id, and answer from the returned text. Do NOT `web_fetch`/`app_api` the `/api/research/report/{id}` URL — that endpoint renders HTML for the browser, not clean text — and do NOT start a fresh `web_search`/`trigger_research` just to read an existing report. To START new research, use trigger_research instead.",
     "manage_settings": "- ```manage_settings``` — View/change the REAL app settings (same ones the Settings panel writes) AND turn tools on/off. Change a setting: `{\"action\":\"set\",\"key\":\"...\",\"value\":\"...\"}` — keys accept friendly aliases, e.g. voice→tts_voice, \"search engine\"→search_provider, \"default model\"→default_model, \"teacher model\"→teacher_model, \"task/background model\"→task_model, \"reminder channel\"→reminder_channel (browser|email|ntfy), \"agent timeout\"/\"max tool calls\"/\"token budget\". Read: `{\"action\":\"get\",\"key\":\"...\"}`; see all: `{\"action\":\"list\"}`; reset one: `{\"action\":\"reset\",\"key\":\"...\"}`. Use this when the user asks to change ANY preference instead of making them open Settings. Secrets/API keys are read-only (tell them to set those in the panel). Tool toggles: `{\"action\":\"disable_tool\",\"tool\":\"search\"}` (aliases: search/browser/documents/memory/skills/tasks/notes/calendar/email), list disabled: `{\"action\":\"list_tools\"}`. You cannot re-enable a disabled tool: that is done by the user in Settings > Agent Tools.",
     "manage_notes": """\
@@ -5279,6 +5282,46 @@ async def stream_agent_loop(
             yield f'data: {json.dumps({"type": "agent_step", "round": round_num + 1})}\n\n'
             continue
 
+        # Library approval cards are one-at-a-time. If this response batches
+        # several approval-required library actions, the old loop would create
+        # only the first card and silently drop the rest. Detect the batch up
+        # front and block those actions with an explicit retry instruction.
+        library_approval_candidate_indices = set()
+        try:
+            from src.agent_tools.library_tools import (
+                library_action_may_need_approval,
+            )
+
+            def _is_library_approval_candidate(idx, candidate_block):
+                if not library_action_may_need_approval(
+                    candidate_block.tool_type,
+                    candidate_block.content,
+                ):
+                    return False
+                candidate_policy_names = email_tool_policy_names(
+                    candidate_block.tool_type
+                )
+                if tool_policy and any(
+                    tool_policy.blocks(name) for name in candidate_policy_names
+                ):
+                    return False
+                if disabled_tools and not candidate_policy_names.isdisjoint(
+                    disabled_tools
+                ):
+                    return False
+                return True
+
+            library_approval_candidate_indices = {
+                idx
+                for idx, candidate_block in enumerate(tool_blocks)
+                if _is_library_approval_candidate(idx, candidate_block)
+            }
+        except Exception:
+            logger.debug(
+                "library approval candidate scan failed", exc_info=True
+            )
+        batched_library_approvals = len(library_approval_candidate_indices) > 1
+
         # Execute each tool block
         tool_results = []
         tool_result_texts = []  # plain text for native tool role messages
@@ -5321,8 +5364,12 @@ async def stream_agent_loop(
             # human-authorised boundary even when the run's content is trusted.
             # Resolve the destination now so the sealed approval card names the
             # exact folder the action will touch.
+            _batched_library_candidate = (
+                batched_library_approvals
+                and i in library_approval_candidate_indices
+            )
             library_review = None
-            if block.tool_type in {
+            if not _batched_library_candidate and block.tool_type in {
                 "make_library_file",
                 "manage_library_folders",
                 "manage_documents",
@@ -5365,6 +5412,23 @@ async def stream_agent_loop(
                 }
                 logger.info(
                     "Tool blocked before approval by current policy: %s",
+                    block.tool_type,
+                )
+            elif _batched_library_candidate:
+                desc = f"{block.tool_type}: BLOCKED"
+                result = {
+                    "error": (
+                        "Only one approval-required library action can be "
+                        "proposed per turn. Do not batch folder/file create, "
+                        "move, rename, delete, or tidy calls. Reissue exactly "
+                        "one action alone and wait for its approval card."
+                    ),
+                    "exit_code": 1,
+                    "blocked": True,
+                    "policy": "single_approval_action",
+                }
+                logger.info(
+                    "Blocked batched library approval action: %s",
                     block.tool_type,
                 )
             elif library_review is not None or not security_decision.allowed:
