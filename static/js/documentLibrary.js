@@ -134,6 +134,25 @@ let _libraryUnfiledCount = 0;
 let _libraryPreviewId = null;   // id of the doc currently shown in the preview panel
 let _libraryPreviewUnreg = null; // escMenuStack unregister for the preview panel
 
+// Expanded folder branch ids. Folder refreshes rebuild the whole tree, so this
+// set is the source of truth for which branches stay open; it is persisted so
+// the state also survives closing/reopening the Library and page reloads.
+const DOCLIB_EXPANDED_KEY = 'doclib-expanded-folders';
+function _readExpandedFolders() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(DOCLIB_EXPANDED_KEY) || '[]');
+    return new Set(
+      Array.isArray(raw) ? raw.filter((id) => typeof id === 'string' && id) : []
+    );
+  } catch (_) { return new Set(); }
+}
+function _saveExpandedFolders() {
+  try {
+    localStorage.setItem(DOCLIB_EXPANDED_KEY, JSON.stringify([..._libraryExpandedFolders]));
+  } catch (_) {}
+}
+let _libraryExpandedFolders = _readExpandedFolders();
+
 // ---- Library animation helpers ----
 
   /** Collapse an expanded card */
@@ -962,8 +981,12 @@ let _libraryPreviewUnreg = null; // escMenuStack unregister for the preview pane
         const err = await res.json().catch(() => ({}));
         throw new Error(err.detail || res.statusText);
       }
+      // Reveal the new subfolder under its parent.
+      if (parentId) {
+        _libraryExpandedFolders.add(parentId);
+        _saveExpandedFolders();
+      }
       await folderFetch();
-      if (parentId) folderRender();
     } catch (e) {
       if (uiModule) uiModule.showError('Failed to create folder: ' + (e.message || ''));
     }
@@ -1067,6 +1090,11 @@ let _libraryPreviewUnreg = null; // escMenuStack unregister for the preview pane
         const err = await res.json().catch(() => ({}));
         throw new Error(err.detail || res.statusText);
       }
+      // Reveal the moved folder under its new parent.
+      if (parentId) {
+        _libraryExpandedFolders.add(parentId);
+        _saveExpandedFolders();
+      }
       await folderFetch();
     } catch (e) {
       if (uiModule) uiModule.showError('Failed to move folder: ' + (e.message || ''));
@@ -1167,7 +1195,8 @@ let _libraryPreviewUnreg = null; // escMenuStack unregister for the preview pane
     const toggle = document.createElement('button');
     toggle.className = 'doclib-folder-toggle';
     const hasChildren = (node.children || []).length > 0;
-    toggle.textContent = hasChildren ? '\u25B8' : '\u00A0';
+    const expanded = hasChildren && _libraryExpandedFolders.has(node.id);
+    toggle.textContent = hasChildren ? (expanded ? '\u25BE' : '\u25B8') : '\u00A0';
     toggle.style.visibility = hasChildren ? 'visible' : 'hidden';
     row.appendChild(toggle);
 
@@ -1201,6 +1230,9 @@ let _libraryPreviewUnreg = null; // escMenuStack unregister for the preview pane
         const hidden = kids.style.display === 'none';
         kids.style.display = hidden ? '' : 'none';
         toggle.textContent = hidden ? '\u25BE' : '\u25B8';
+        if (hidden) _libraryExpandedFolders.add(node.id);
+        else _libraryExpandedFolders.delete(node.id);
+        _saveExpandedFolders();
       }
     });
     row.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; row.classList.add('doclib-folder-drop'); });
@@ -1225,7 +1257,7 @@ let _libraryPreviewUnreg = null; // escMenuStack unregister for the preview pane
     for (const child of (node.children || [])) {
       kids.appendChild(_folderTreeNode(child, depth + 1));
     }
-    kids.style.display = 'none';
+    kids.style.display = _libraryExpandedFolders.has(node.id) ? '' : 'none';
     frag.appendChild(kids);
     return frag;
   }
@@ -1274,6 +1306,21 @@ let _libraryPreviewUnreg = null; // escMenuStack unregister for the preview pane
     }
     const tree = document.getElementById('doclib-folder-tree');
     if (!tree) return;
+
+    // Keep the sidebar where the user left it across refreshes.
+    const scrollTop = tree.scrollTop;
+
+    // Drop ids for folders that were deleted/moved out of this tree.
+    const liveIds = new Set(_flattenFolders(_libraryFolders, 0, []).map((f) => f.id));
+    let pruned = false;
+    for (const id of [..._libraryExpandedFolders]) {
+      if (!liveIds.has(id)) {
+        _libraryExpandedFolders.delete(id);
+        pruned = true;
+      }
+    }
+    if (pruned) _saveExpandedFolders();
+
     tree.innerHTML = '';
     tree.appendChild(_dropZoneRow(null, 'All files', _libraryTotal, { acceptDoc: false, acceptFolder: true, folderTarget: null }));
     tree.appendChild(_dropZoneRow('unfiled', 'Unfiled', _libraryUnfiledCount, { acceptDoc: true, acceptFolder: false, docTarget: '' }));
@@ -1282,6 +1329,11 @@ let _libraryPreviewUnreg = null; // escMenuStack unregister for the preview pane
     }
     const crumb = document.getElementById('doclib-folder-crumb');
     if (crumb) crumb.textContent = _libraryFolderId ? ('in ' + _folderCurrentLabel()) : '';
+
+    tree.scrollTop = scrollTop;
+    requestAnimationFrame(() => {
+      if (tree.isConnected) tree.scrollTop = scrollTop;
+    });
   }
 
   // ── End library folders ──

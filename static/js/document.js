@@ -12,7 +12,7 @@ import emojiPicker from './emojiPicker.js';
 import markdownModule from './markdown.js';
 import { langIcon } from './langIcons.js';
 import spinnerModule from './spinner.js';
-import { openLibrary, closeLibrary, isLibraryOpen, initLibrary } from './documentLibrary.js?v=20261210folderzip1';
+import { openLibrary, closeLibrary, isLibraryOpen, initLibrary } from './documentLibrary.js?v=20261211foldertreestate1';
 import signatureModule from './signature.js';
 import * as Modals from './modalManager.js';
 import { bindMenuDismiss, dismissOrRemove } from './escMenuStack.js';
@@ -4027,7 +4027,7 @@ import { isBoardDocument, isSceneDocument, openPzsViewer } from './pzsViewer.js'
             leadingIcon: 'check',
             action: 'View Message',
             onAction: () => {
-              import('./emailLibrary.js?v=20261210folderzip1').then(mod => {
+              import('./emailLibrary.js?v=20261211foldertreestate1').then(mod => {
                 const open = mod.openEmailLibrary || (mod.default && mod.default.openEmailLibrary);
                 if (open) open({
                   account_id: data.account_id || activeAccountId || null,
