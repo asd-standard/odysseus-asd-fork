@@ -16100,6 +16100,18 @@ span[id$="-logo"] svg:not([width]) {
 .doclib-modal-content > .modal-header {
   background: var(--bg);
 }
+/* Floating Library: keep the header/tab strip from being crushed by the
+   active panel when the window is height-constrained. The fullscreen and
+   docked variants already set flex:0 0 auto below. */
+#doclib-modal .modal-header,
+#doclib-modal .lib-tabs {
+  flex: 0 0 auto;
+}
+#doclib-modal .lib-tabs {
+  position: relative;
+  z-index: 3;
+  background: var(--bg);
+}
 /* Draggable divider between the Library folder sidebar and the files view. */
 .doclib-folder-resize-handle {
   flex: 0 0 6px;
